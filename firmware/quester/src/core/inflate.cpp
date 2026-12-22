@@ -1,7 +1,7 @@
 #include "inflate.h"
 #include <cstdlib>
 #ifdef ESP_PLATFORM
-#include <rom/miniz.h>
+#include <miniz.h>
 static bool raw(const uint8_t* in, size_t n, uint8_t* out, size_t& outLen, bool zlib) {
   auto* d = (tinfl_decompressor*)malloc(sizeof(tinfl_decompressor));
   if (!d) return false;

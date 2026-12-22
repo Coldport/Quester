@@ -78,8 +78,7 @@ bool Reader::open(Source* s) {
   return s->read(0, 127, b) && parseHeader(b, 127, header) && loadDir(header.rootOff, (uint32_t)header.rootLen, root_);
 }
 
-bool Reader::find(int z, uint32_t x, uint32_t y, uint64_t& off, uint32_t& len) {
-  uint64_t id = tileId(z, x, y);
+bool Reader::findId(uint64_t id, uint64_t& off, uint32_t& len) {
   const std::vector<Entry>* dir = &root_;
   failed_ = false;
   for (int depth = 0; depth < 4; depth++) {

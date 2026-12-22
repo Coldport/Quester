@@ -66,7 +66,7 @@ std::vector<uint8_t> encode(const std::vector<uint16_t>& grid) {
   o.reserve(kSize * kSize + 2048);
   for (int i = 0; i < kSize * kSize; i++) {
     int d = grid[i] - predict(&grid[i], i % kSize, i / kSize);
-    uint32_t z = (uint32_t)(d << 1) ^ (uint32_t)(d >> 31);
+    uint32_t z = ((uint32_t)d << 1) ^ (uint32_t)(d >> 31);
     while (z > 127) { o.push_back((uint8_t)(z | 128)); z >>= 7; }
     o.push_back((uint8_t)z);
   }

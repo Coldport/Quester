@@ -1,6 +1,7 @@
 // Anti-aliased polygon and stroke rasteriser for RGB565 tiles.
 // Signed-area accumulation, processed in 64-row bands so the hot buffer stays in internal RAM.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 

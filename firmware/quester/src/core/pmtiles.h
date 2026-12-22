@@ -29,7 +29,8 @@ bool parseDirectory(const uint8_t* b, size_t n, std::vector<Entry>& out);
 class Reader {
  public:
   bool open(Source* s);
-  bool find(int z, uint32_t x, uint32_t y, uint64_t& off, uint32_t& len);  // absolute offset
+  bool find(int z, uint32_t x, uint32_t y, uint64_t& off, uint32_t& len) { return findId(tileId(z, x, y), off, len); }
+  bool findId(uint64_t id, uint64_t& off, uint32_t& len);  // absolute offset
   bool readTile(int z, uint32_t x, uint32_t y, std::vector<uint8_t>& raw);  // decompressed
   bool failed() const { return failed_; }  // a read error, as opposed to a missing tile
   Header header;
@@ -39,7 +40,12 @@ class Reader {
   struct Leaf { uint64_t off = ~0ull; uint32_t used = 0; std::vector<Entry> e; };
   Source* src_ = nullptr;
   std::vector<Entry> root_;
-  Leaf leaves_[4];
+#ifdef ESP_PLATFORM
+  static constexpr int kLeaves = 4;
+#else
+  static constexpr int kLeaves = 96;
+#endif
+  Leaf leaves_[kLeaves];
   uint32_t tick_ = 0;
   bool failed_ = false;
 };
