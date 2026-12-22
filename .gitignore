@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Quester
+backups/*.bin
+library/lvgl/
+library/imgui/
+library/sdl/
+.DS_Store
+!desktop/windows/quester.manifest
