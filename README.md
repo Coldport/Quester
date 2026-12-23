@@ -1,1 +1,60 @@
- 
+# Quester
+
+Offline topographic maps and a trail recorder for the Waveshare ESP32-S3-Touch-AMOLED-1.75-G, plus a laptop app for Mac, Windows and Linux that loads it. Everything is C++.
+
+## Install
+
+Get the files from the latest release.
+
+| System | File | Notes |
+| --- | --- | --- |
+| Mac, macOS 13 or later | `Quester-*-mac.pkg` | Not signed with an Apple developer certificate. If macOS blocks it, allow it in System Settings, Privacy & Security. |
+| Windows 10 or later, 64-bit | `Quester-*-windows-x64.zip` | Unpack and run `quester.exe`. Not signed, so SmartScreen may ask first. |
+| Ubuntu 22.04, Debian 12 or later, 64-bit | `Quester-*-linux-amd64.deb` | Includes the USB permission rule. |
+| Other Linux with glibc 2.35 or later | `Quester-*-linux-x86_64.tar.gz` | Copy `70-quester.rules` to `/etc/udev/rules.d/`. |
+| The device | `Quester-*-firmware.bin` | Already inside the laptop app. |
+
+## Put Quester on the device
+
+1. Plug the device in with USB and open the app.
+2. In the Device tab choose **Install by cable**. This works on a new board, and on one that no longer starts.
+3. After that, **Update** works over USB or Wi-Fi.
+
+An update goes into a second app slot. If the new version does not start properly, the device returns to the previous one by itself.
+Updates keep maps, trails and settings. The first install on a board erases its internal storage; the SD card is not touched.
+
+The firmware file can also be written at address 0 with esptool. That way erases settings too.
+
+## Use
+
+- Swipe up from the bottom for the main screen, down from the top to turn the display off. Touch wakes it.
+- Five themes, each with its own map drawing: Trail sign, Compass, Street racer, Vice coast, Fantasy map. The app's Look tab picks the theme and what the map shows.
+- The SOS screen shows your position, and can flash the screen and sound SOS. **It cannot call for help.**
+- Voice notes record and play back on the device.
+- Over Wi-Fi, the app and device use an access code. Plugging in the cable once sets it up.
+
+## Maps
+
+Any area of the world. Vector map data comes from OpenStreetMap via the Protomaps daily build, elevation from Terrain Tiles on AWS.
+Maps are standard `.pmtiles` files in `/maps`, with contours in a `.qdem` file of the same name. Trails are GPX files in `/tracks` and `/routes`.
+SD cards must be FAT32.
+
+## Build
+
+    tools/build.sh                 # firmware (needs arduino-cli); "flash" also writes it to the board
+    tools/build-app.sh             # build/Quester.app (needs cmake, ninja, pkgconf)
+    tools/build-other.sh linux     # or windows; needs Docker
+    tools/release.sh               # all of it, into dist/
+    tools/restore-original.sh      # put back the firmware the board came with, from backups/
+
+- `firmware/quester`: the device. `src/core` is portable and shared with the laptop app.
+- `desktop`: the laptop app (SDL3, Dear ImGui).
+- `test/host`: tests that run on the Mac.
+- `backups`: the original firmware. Not in git: it can contain saved Wi-Fi passwords.
+
+The version is in `firmware/quester/src/core/version.h`.
+
+## Themes
+
+Add an entry to `firmware/quester/src/app/theme.cpp`. The board has no magnetometer, so the compass ring is fixed with north up.
+After fitting a compass module, call `theme::setHeading()` with its reading to show the ring's pointer.
