@@ -10,6 +10,7 @@
 #include <lvgl.h>
 #include "../hal/audio.h"
 #include "../hal/board.h"
+#include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
 #include "download.h"
@@ -172,6 +173,13 @@ static void run(char* l) {
   }
   else if (!strcmp(c, "charge")) { uint8_t n = x > 1 ? 2 : x > 0 ? 1 : 0; if (board::setCharge(n)) { settings.charge = n; settings.save(); } else Serial.println("charge speed not set"); }
   else if (!strcmp(c, "saver")) ui::setSaver(x > 0);
+  else if (!strcmp(c, "i2c")) {  // which chips answer
+    for (int i = 8; i < 0x78; i++) { board::lockBus(); bool ok = i2c_master_probe(board::i2c(), i, 20) == ESP_OK; board::unlockBus(); if (ok) Serial.printf("%02x ", i); }
+    Serial.println();
+  } else if (!strcmp(c, "compass")) {
+    auto s = compass::state();
+    Serial.printf("compass present=%d valid=%d magnetic=%.1f sys=%d gyro=%d acc=%d mag=%d\n", s.present, s.valid, s.magnetic, s.sys, s.gyro, s.acc, s.mag);
+  }
   else if (!strcmp(c, "travel")) settings.travel = (uint8_t)std::min(std::max((int)x, 0), 4);
   else if (!strcmp(c, "from") || !strcmp(c, "to")) { double p = 0, q = 0; auto& e = c[0] == 'f' ? guide::start : guide::target; e = {}; if (sscanf(a, "%lf %lf", &p, &q) == 2) e = {true, c[0] == 'f' ? "Test start" : "Test target", {p, q}}; }
   else if (!strcmp(c, "route")) guide::go((route::Mode)settings.travel);

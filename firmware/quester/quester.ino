@@ -16,6 +16,7 @@
 #include "src/app/ui.h"
 #include "src/app/web.h"
 #include "src/hal/board.h"
+#include "src/hal/compass.h"
 #include "src/hal/gps.h"
 #include "src/hal/storage.h"
 
@@ -55,6 +56,7 @@ void setup() {
   if (!uiReady) Serial.println("ui init failed");
   if (!guide::begin()) Serial.println("guide init failed");
   gps::begin(onFix);
+  compass::begin(nullptr, false);
   net::begin();
   // If the main loop ever stops for 20 s, restart; recorder::begin() then continues from the saved hike.
   esp_task_wdt_config_t wd = {.timeout_ms = 20000, .idle_core_mask = 0, .trigger_panic = true};
