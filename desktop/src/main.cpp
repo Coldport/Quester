@@ -104,6 +104,21 @@ static void start(Job j) {
     sendToDevice(f, j.sd, n, true, extra);
   }).detach();
 }
+static void addLines(const DevFile& m) {  // to a map that is on the device already
+  std::string base = support + "/outbox-" + std::to_string(SDL_GetTicks()), stem = platform::fileName(m.path);
+  stem = stem.substr(0, stem.rfind('.'));
+  prog.done = 0; prog.total = 0; prog.cancel = false; phase = 1;
+  std::thread([=] {
+    transit::Data d;
+    std::string e = lines::fetch(m.box, d, prog.cancel);
+    if (e.empty() && d.lines.empty()) e = "There are no public transport lines on that map";
+    if (!e.empty()) { phase = 0; return say(e); }
+    platform::makeDir(base);
+    const std::string f = base + "/" + stem + ".qtr";
+    if (!saveTo(f, [&](FILE* o) { return d.save(o); })) { unlink(f.c_str()); rmdir(base.c_str()); phase = 0; return say("Could not write the transport file"); }
+    sendToDevice({f}, m.sd, "Public transport for " + m.name, true);
+  }).detach();
+}
 static void startBuild(bool sd) { Job j{canvas::overlay.area, high ? 15 : 14, relief, true, sd, mapName, {}}; j.wantLines = withLines; start(j); }
 static bool showTrail
 (const std::string& file, const std::string& name) {
@@ -247,9 +262,11 @@ static void mapsTab(const DevState& s) {
   for (auto& m : s.maps) {
     ImGui::PushID(m.path.c_str());
     ImVec2 p = ImGui::GetCursorScreenPos(); float w = ImGui::GetContentRegionAvail().x;
-    bool hit = sign(IC_MAP_2, m.name, bytes(m.size) + (m.sd ? ", SD card" : ", internal") + (m.relief ? ", contours" : ""), 36);
+    bool hit = sign(IC_MAP_2, m.name, bytes(m.size) + (m.sd ? ", SD card" : ", internal") + (m.relief ? ", contours" : "") + (m.lines ? ", transit" : ""), 72);
     ImVec2 after = ImGui::GetCursorPos();
-    if (iconBtn(IC_TRASH, "Delete", p.x + w - 40, p.y + 11)) { removeFile = m; removeAsk = true; } else if (hit) canvas::fit(m.box);
+    const bool canAdd = !m.lines && !phase && !s.fw.empty() && flash::compare(s.fw, "1.2.0") >= 0;
+    if (canAdd && iconBtn(IC_BUS, "Add public transport lines", p.x + w - 74, p.y + 11)) addLines(m);
+    else if (iconBtn(IC_TRASH, "Delete", p.x + w - 40, p.y + 11)) { removeFile = m; removeAsk = true; } else if (hit) canvas::fit(m.box);
     ImGui::SetCursorPos(after); ImGui::Dummy({0, 0});  // ImGui aborts if the cursor moves and nothing follows
     ImGui::PopID();
   }
@@ -382,7 +399,10 @@ static void routeTab(const DevState& s) {
   if (routeMap) text(fText, 15, P.error.empty() || pb ? kMuted : IM_COL32(255, 150, 120, 255), pb ? "Measuring the map..." : !P.error.empty() ? P.error : "Map size " + bytes(P.bytes) + (toSd ? ", to the SD card" : ", to internal storage") + (s.link && !fits ? ": does not fit there" : ""));
   if (oldFw) text(fText, 15, IM_COL32(255, 150, 120, 255), "Your device needs the new software first. See the Device tab.");
   auto taken = [&](const std::string& n) { for (auto* l : {&s.maps, &s.trails}) for (auto& f : *l) if (f.name == n) return true; return false; };
-  if (!phase && button(IC_DEVICE_MOBILE, s.link ? "Send to device" : "Connect the device to send", {-1, 46}, kBlaze, s.link && ready && fits && !oldFw && routeName[0])) {
+  static bool hook = getenv("QUESTER_SENDROUTE") != nullptr;  // test hook, once
+  const bool can = s.link && ready && fits && !oldFw && routeName[0], push = hook && can && !phase;
+  if (push) hook = false;
+  if (push || (!phase && button(IC_DEVICE_MOBILE, s.link ? "Send to device" : "Connect the device to send", {-1, 46}, kBlaze, s.link && ready && fits && !oldFw && routeName[0]))) {
     std::string n = world::cleanName(routeName), base = n;
     for (int k = 2; taken(n) && k < 99; k++) n = base.substr(0, 24) + " " + std::to_string(k);
     Job j{routeBox, mode == route::Drive ? 14 : 15, routeRelief, routeMap, toSd, n, r.points};
@@ -681,9 +701,13 @@ int main(int, char**) {
       if (frames == 3) if (const char* q = getenv("QUESTER_ROUTE")) { int m; double v[4]; if (sscanf(q, "%d,%lf,%lf,%lf,%lf", &m, v, v + 1, v + 2, v + 3) == 5) { mode = (route::Mode)m; pin(0) = {true, v[0], v[1]}; pin(1) = {true, v[2], v[3]}; snprintf(endText[0], 120, "Start point"); snprintf(endText[1], 120, "Target point"); replanRoute(); } }
       static int sent = 0;
       if (const char* q = getenv("QUESTER_UPDATE")) if (!sent && (s.link || s.board) && frames > 30) { sent = 1; startUpdate(!strcmp(q, "cable")); }
+      if (const char* q = getenv("QUESTER_LINES")) if (!sent && s.link && frames > 30) for (auto& m : s.maps) if (m.name == q) { sent = 1; addLines(m); break; }
       if (getenv("QUESTER_SEND") && !sent && haveArea && s.link && !planning && !planStale && plan.bytes && plan.error.empty()) { sent = 1; startBuild(!strcmp(getenv("QUESTER_SEND"), "sd")); }
-      bool settled = frames > 60 && !planner::state().busy && !routeMeasuring && (!getenv("QUESTER_DEVICE") || (s.link && frames > 240)) && !canvas::loading() && !searching && !planning && !planStale && !phase && ((!getenv("QUESTER_SEND") && !getenv("QUESTER_UPDATE")) || (sent && ++sent > 200));
-      if (settled || SDL_GetTicks() > (getenv("QUESTER_SEND") || getenv("QUESTER_UPDATE") ? 540000u : 45000u)) { SDL_Surface* f = SDL_RenderReadPixels(ren, nullptr); if (f) SDL_SaveBMP(f, shot); printf("shot after %d ms settled=%d\n", (int)SDL_GetTicks(), settled); { std::lock_guard<std::mutex> g(mx); printf("message: %s\n", toast.c_str()); fflush(stdout); } run = false; }
+      static int calm = 0;
+      const bool quiet = frames > 60 && !planner::state().busy && !routeMeasuring && (!getenv("QUESTER_DEVICE") || (s.link && frames > 240)) && !canvas::loading() && !searching && !planning && !planStale && !phase && ((!getenv("QUESTER_SEND") && !getenv("QUESTER_UPDATE") && !getenv("QUESTER_LINES")) || (sent && ++sent > 200));
+      calm = quiet ? calm + 1 : 0;
+      const bool settled = calm > 40;
+      if (settled || SDL_GetTicks() > (getenv("QUESTER_LINES") || getenv("QUESTER_SEND") || getenv("QUESTER_UPDATE") ? 540000u : getenv("QUESTER_ROUTE") ? 150000u : 45000u)) { SDL_Surface* f = SDL_RenderReadPixels(ren, nullptr); if (f) SDL_SaveBMP(f, shot); printf("shot after %d ms settled=%d\n", (int)SDL_GetTicks(), settled); { std::lock_guard<std::mutex> g(mx); printf("message: %s\n", toast.c_str()); fflush(stdout); } run = false; }
       frames++;
     }
     SDL_RenderPresent(ren);

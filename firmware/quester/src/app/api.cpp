@@ -37,7 +37,7 @@ std::string files() {
   char b[200];
   bool first = true;
   for (auto& m : maps.list()) {
-    snprintf(b, sizeof b, "\"size\":%llu,\"sd\":%d,\"zoom\":%d,\"relief\":%d,\"box\":[%.5f,%.5f,%.5f,%.5f]}", m.size, (int)m.where, m.maxZoom, m.relief, m.minLat, m.minLon, m.maxLat, m.maxLon);
+    snprintf(b, sizeof b, "\"size\":%llu,\"sd\":%d,\"zoom\":%d,\"relief\":%d,\"lines\":%d,\"box\":[%.5f,%.5f,%.5f,%.5f]}", m.size, (int)m.where, m.maxZoom, m.relief, m.lines, m.minLat, m.minLon, m.maxLat, m.maxLon);
     o += (first ? "" : ",") + ("{\"path\":\"" + esc(m.path)) + "\",\"name\":\"" + esc(m.name) + "\"," + b;
     first = false;
   }
@@ -88,7 +88,8 @@ std::string incoming(const std::string& n, uint64_t size, bool sd, std::string& 
 }
 bool commit(const std::string& part, const std::string& final) {
   if (rename(part.c_str(), final.c_str())) { unlink(part.c_str()); return false; }
-  if (isMap(final)) { maps.rescan(); mapsChanged = true; }
+  const bool lines = final.size() > 4 && final.substr(final.size() - 4) == ".qtr";  // may be added to a map that is already here
+  if (isMap(final) || (lines && known(final.substr(0, final.size() - 4) + ".pmtiles"))) { maps.rescan(); mapsChanged = true; }
   return true;
 }
 void setClock(long t, int tz) {

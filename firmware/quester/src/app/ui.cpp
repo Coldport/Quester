@@ -50,6 +50,12 @@ const char* turnIcon(route::Turn t) {
     case route::Back: return IC_ARROW_BACK_UP; case route::Board: return IC_BUS; case route::Leave: return IC_MAP_PIN; case route::Arrive: return IC_FLAG; default: return IC_ARROW_UP;
   }
 }
+// "Turn left onto Main Street" as "Main Street" and "Turn left": the name matters most on a small screen.
+std::pair<std::string, std::string> halves(const std::string& s) {
+  for (const char* w : {" to stay on ", " onto ", " on "}) { size_t i = s.find(w); if (i != std::string::npos) return {s.substr(i + strlen(w)), s.substr(0, i)}; }
+  for (const char* w : {"Take ", "Get off at ", "Go to "}) if (!s.compare(0, strlen(w), w)) return {s.substr(strlen(w)), std::string(w, strlen(w) - 1)};
+  return {s, ""};
+}
 std::string spell(float s) { int m = std::max(1, (int)(s / 60 + .5f)); char b[24]; if (m < 60) snprintf(b, sizeof b, "%d min", m); else snprintf(b, sizeof b, "%d h %02d min", m / 60, m % 60); return b; }
 void click(lv_obj_t* o, Fn f) {
   auto* h = new Fn(std::move(f));
@@ -317,7 +323,7 @@ void updateMap() {
   if (gd.active) {
     const bool turn = !gd.arrived && gd.mapped && !gd.step.empty();
     lv_label_set_text(hudGuideIcon, gd.arrived ? IC_FLAG : turn ? turnIcon(gd.turn) : modeIcon(gd.mode));
-    lv_label_set_text(hudGuideText, (gd.arrived ? "Arrived" : turn ? (gd.stepIn > 15 ? dist(gd.stepIn) + ": " : "") + gd.step : gd.name).c_str());
+    lv_label_set_text(hudGuideText, (gd.arrived ? "Arrived" : turn ? (gd.stepIn > 15 ? dist(gd.stepIn) + "  " : "") + halves(gd.step).first : gd.name).c_str());
     lv_label_set_text(hudGuideSub, (gd.arrived ? gd.name : gd.mapped ? dist(gd.left) + ", " + spell(gd.seconds) : dist(gd.left) + " in a straight line").c_str());
   }
 }
@@ -458,7 +464,11 @@ void showGuide() {
       note(g.mode == route::Transit ? (rides ? "Usual waiting times, not a timetable. Check departures." : "No line is faster than walking.") : g.mode == route::Drive ? "Set it before you drive. Without traffic. Signs come first." : "From map data. Check signs, closures and conditions.");
       auto& v = guide::steps();
       size_t shown = 0;
-      for (size_t i = guide::nextStep(); i < v.size() && shown < 25; i++, shown++) sign(turnIcon(v[i].turn), v[i].text, i + 1 < v.size() && v[i + 1].at - v[i].at > 5 ? "then " + dist(v[i + 1].at - v[i].at) : "", [] {});
+      for (size_t i = guide::nextStep(); i < v.size() && shown < 25; i++, shown++) {
+        auto h = halves(v[i].text);
+        if (i + 1 < v.size() && v[i + 1].at - v[i].at > 5) h.second += (h.second.empty() ? "Then " : ", then ") + dist(v[i + 1].at - v[i].at);
+        sign(turnIcon(v[i].turn), h.first, h.second, [] {});
+      }
       if (guide::nextStep() + shown < v.size()) note(fmt("and %u more", (unsigned)(v.size() - guide::nextStep() - shown)));
     }
     wideBtn(body, "New route from here", kMoss, [] { const auto m = guide::info().mode; guide::again(m); showRouting(showGuide); });
