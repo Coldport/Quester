@@ -17,7 +17,7 @@ uint8_t mapStyle(int id) { return id == Racer ? kRacer : id == Vice ? kVice : id
 const Palette& palette(int id) { return kThemes[id >= 0 && id < Count ? id : 0]; }
 static const Palette& cur() { return palette(settings.theme); }
 static int pct = -1;
-static bool chg = false, onUsb = false, moving = false, known = false;
+static bool chg = false, onUsb = false, sure = false, known = false;
 static float heading = 0;
 static constexpr float kRad = (float)M_PI / 180;
 static uint16_t to565(uint32_t c) { return (uint16_t)(((c >> 8) & 0xF800) | ((c >> 5) & 0x7E0) | ((c >> 3) & 0x1F)); }
@@ -244,10 +244,10 @@ static void drawRing(lv_event_t* e) {
     float s = sinf(i * 90 * kRad), k = -cosf(i * 90 * kRad);
     if (seen(c + k * 214, 22)) label(l, pts[i], &font_l, i ? p.text : p.alert, (int)(c + s * 214) - 20, (int)(c + k * 214) - 19, 40, 38);
   }
-  if (known) {  // heading pointer, off until a compass module feeds setHeading()
+  if (known) {  // heading pointer, only with a compass fitted
     float s = sinf(heading * kRad), k = -cosf(heading * kRad);
     if (seen(c + k * 195, 30)) {
-      lv_opa_t o = moving ? 255 : 120;
+      lv_opa_t o = sure ? 255 : 120;
       auto pt = [&](float r, float side, float& x, float& y) { x = c + s * r - k * side; y = c + k * r + s * side; };
       float x[3], y[3];
       pt(212, 0, x[0], y[0]); pt(178, -17, x[1], y[1]); pt(178, 17, x[2], y[2]);
@@ -257,13 +257,28 @@ static void drawRing(lv_event_t* e) {
     }
   }
 }
+static lv_obj_t* ring = nullptr;
 lv_obj_t* compassRing(lv_obj_t* parent) {
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_set_size(o, 466, 466);
   lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
   lv_obj_add_event_cb(o, drawRing, LV_EVENT_DRAW_MAIN, nullptr);
+  lv_obj_add_event_cb(o, [](lv_event_t* e) { if (ring == lv_event_get_target(e)) ring = nullptr; }, LV_EVENT_DELETE, nullptr);
+  ring = o;
   return o;
 }
-void setHeading(bool m, bool k, float d) { moving = m; known = k; heading = d; }
+void setHeading(bool m, bool k, float d) {
+  if (m == sure && k == known && fabsf(remainderf(d - heading, 360)) < 1) return;
+  auto touch = [] {  // redraw only around the pointer
+    if (!ring || !known) return;
+    int x = 233 + (int)(sinf(heading * kRad) * 195), y = 233 - (int)(cosf(heading * kRad) * 195);
+    lv_area_t a{x - 26, y - 26, x + 26, y + 26};
+    lv_obj_invalidate_area(ring, &a);
+  };
+  touch();
+  sure = m; known = k; heading = d;
+  touch();
+}
+
 }  // namespace theme
