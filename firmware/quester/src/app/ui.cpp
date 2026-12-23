@@ -1,0 +1,1087 @@
+// The whole touch interface. Look: routed-wood trail signs over a dusk ridgeline.
+#include "ui.h"
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <ctime>
+#include <functional>
+#include <vector>
+#include "../assets/assets.h"
+#include "../core/geo.h"
+#include "../hal/audio.h"
+#include "../hal/board.h"
+#include "../hal/gps.h"
+#include "../hal/storage.h"
+#include "console.h"
+#include "download.h"
+#include "maps.h"
+#include "mapview.h"
+#include "net.h"
+#include "ota.h"
+#include "recorder.h"
+#include "settings.h"
+#include "theme.h"
+
+namespace ui {
+namespace {
+uint32_t kCream, kMuted, kWood, kWoodLit, kEdge, kBlaze, kRed, kMoss, kInk;  // from the current theme
+std::atomic<int> themeWanted{-1}, layersWanted{-1};
+using Fn = std::function<void()>;
+lv_color_t C(uint32_t c) { return lv_color_hex(c); }
+
+lv_obj_t *mapScr, *hudTime, *hudGps, *hudBat, *hudPill, *hudRec, *hudFollow, *hudScale, *hudScaleBar, *hudHint, *body;
+Fn pageTick;
+lv_image_dsc_t scene{};
+board::Power power;
+
+void showMap(); void showMenu(); void showHike(); void showTrails(); void showTrail(const storage::FileInfo& f); void showGetMaps();
+void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos();
+void showKeyboard(const char* title, const std::string& text, bool secret, std::function<void(std::string)> ok, Fn back);
+
+// ---------- helpers ----------
+void click(lv_obj_t* o, Fn f) {
+  auto* h = new Fn(std::move(f));
+  lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(o, [](lv_event_t* e) {
+    auto* p = (Fn*)lv_event_get_user_data(e);
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) delete p;
+    else if (lv_event_get_code(e) == LV_EVENT_CLICKED) { Fn run = *p; run(); }  // copy: the page may delete itself
+  }, LV_EVENT_ALL, h);
+}
+lv_obj_t* text(lv_obj_t* p, const lv_font_t* f, uint32_t c, const char* s) {
+  lv_obj_t* l = lv_label_create(p);
+  lv_obj_set_style_text_font(l, f, 0);
+  lv_obj_set_style_text_color(l, C(c), 0);
+  lv_label_set_text(l, s);
+  return l;
+}
+lv_obj_t* box(lv_obj_t* p) {
+  lv_obj_t* o = lv_obj_create(p);
+  lv_obj_remove_style_all(o);
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  return o;
+}
+lv_obj_t* roundBtn(lv_obj_t* p, int d, const char* icon, uint32_t bg, uint32_t fg, Fn f) {
+  lv_obj_t* b = box(p);
+  lv_obj_set_size(b, d, d);
+  lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(b, C(bg), 0);
+  lv_obj_set_style_bg_opa(b, 235, 0);
+  lv_obj_set_style_border_color(b, C(kEdge), 0);
+  lv_obj_set_style_border_width(b, 2, 0);
+  lv_obj_set_style_bg_color(b, C(kWoodLit), LV_STATE_PRESSED);
+  lv_obj_set_ext_click_area(b, 8);
+  lv_obj_center(text(b, &icon_m, fg, icon));
+  click(b, std::move(f));
+  return b;
+}
+lv_obj_t* plank(lv_obj_t* p, int h) {
+  lv_obj_t* r = box(p);
+  lv_obj_set_size(r, lv_pct(100), h);
+  lv_obj_set_style_radius(r, 14, 0);
+  lv_obj_set_style_bg_color(r, C(kWood), 0);
+  lv_obj_set_style_bg_opa(r, 240, 0);
+  lv_obj_set_style_border_color(r, C(kEdge), 0);
+  lv_obj_set_style_border_width(r, 2, 0);
+  lv_obj_set_style_bg_color(r, C(kWoodLit), LV_STATE_PRESSED);
+  return r;
+}
+// A trail sign: icon, name and one line of detail. Returns the detail label.
+lv_obj_t* sign(const char* icon, const std::string& title, const std::string& sub, Fn f, uint32_t iconColor = kBlaze) {
+  lv_obj_t* r = plank(body, sub.empty() ? 66 : 80);
+  lv_obj_align(text(r, &icon_m, iconColor, icon), LV_ALIGN_LEFT_MID, 14, 0);
+  lv_obj_t* t = text(r, &font_m, kCream, title.c_str());
+  lv_obj_set_width(t, 292);
+  lv_obj_set_height(t, 30);
+  lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
+  lv_obj_align(t, LV_ALIGN_LEFT_MID, 64, sub.empty() ? 0 : -14);
+  lv_obj_t* s = nullptr;
+  if (!sub.empty()) {
+    s = text(r, &font_s, kMuted, sub.c_str());
+    lv_obj_set_width(s, 292);
+    lv_obj_set_height(s, 24);
+    lv_label_set_long_mode(s, LV_LABEL_LONG_DOT);
+    lv_obj_align(s, LV_ALIGN_LEFT_MID, 64, 17);
+  }
+  if (f) click(r, std::move(f));
+  return s;
+}
+lv_obj_t* note(const std::string& s, uint32_t c = kMuted) {
+  lv_obj_t* l = text(body, &font_s, c, s.c_str());
+  lv_obj_set_width(l, lv_pct(96));
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  return l;
+}
+lv_obj_t* wideBtn(lv_obj_t* p, const char* label, uint32_t bg, Fn f) {
+  lv_obj_t* b = plank(p, 64);
+  lv_obj_set_style_radius(b, 32, 0);
+  lv_obj_set_style_bg_color(b, C(bg), 0);
+  lv_obj_set_style_border_width(b, 0, 0);
+  lv_obj_center(text(b, &font_m, bg == kBlaze ? kInk : kCream, label));
+  click(b, std::move(f));
+  return b;
+}
+lv_timer_t* sosTimer = nullptr;
+void load(lv_obj_t* s) {
+  if (sosTimer) { lv_timer_delete(sosTimer); sosTimer = nullptr; board::setBrightness(settings.brightness); }
+  if (audio::state() == audio::State::Signal || audio::state() == audio::State::Playing) audio::stop();
+  lv_obj_t* old = lv_screen_active();
+  lv_screen_load(s);
+  if (old && old != mapScr && old != s) lv_obj_delete_async(old);
+}
+lv_obj_t* blank() {
+  lv_obj_t* s = lv_obj_create(nullptr);
+  lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(s, C(kInk), 0);
+  if (scene.data) lv_obj_set_style_bg_image_src(s, &scene, 0);
+  pageTick = nullptr;
+  return s;
+}
+lv_obj_t* page(const char* title, Fn back) {
+  lv_obj_t* s = blank();
+  lv_obj_align(text(s, &font_l, kCream, title), LV_ALIGN_TOP_MID, 0, 34);
+  body = lv_obj_create(s);
+  lv_obj_remove_style_all(body);
+  lv_obj_set_size(body, 372, 300);
+  lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 86);
+  lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(body, 9, 0);
+  lv_obj_set_scroll_dir(body, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_align(roundBtn(s, 60, IC_CHEVRON_LEFT, kWood, kCream, std::move(back)), LV_ALIGN_BOTTOM_MID, 0, -12);
+  load(s);
+  return s;
+}
+void confirm(const char* title, const std::string& msg, const char* yes, Fn ok, Fn back) {
+  page(title, back);
+  note(msg, kCream);
+  wideBtn(body, yes, kRed, std::move(ok));
+  wideBtn(body, "Keep it", kMoss, back);
+}
+
+std::string fmt(const char* f, ...) __attribute__((format(printf, 1, 2)));
+std::string fmt(const char* f, ...) { char b[200]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); return b; }
+std::string dist(float m) {
+  if (settings.imperial) return m < 160 ? fmt("%d ft", (int)(m * 3.281f)) : fmt("%.2f mi", m / 1609.34f);
+  return m < 1000 ? fmt("%d m", (int)m) : fmt("%.2f km", m / 1000);
+}
+std::string height(float m) { return settings.imperial ? fmt("%d ft", (int)lroundf(m * 3.281f)) : fmt("%d m", (int)lroundf(m)); }
+std::string speed(float v) { return settings.imperial ? fmt("%.1f mph", v * 2.237f) : fmt("%.1f km/h", v * 3.6f); }
+std::string hms(uint32_t s) { return fmt("%u:%02u:%02u", (unsigned)(s / 3600), (unsigned)(s / 60 % 60), (unsigned)(s % 60)); }
+std::string bytes(uint64_t b) { return b >= 1000000000 ? fmt("%.1f GB", b / 1e9) : b >= 10000000 ? fmt("%.0f MB", b / 1e6) : b >= 100000 ? fmt("%.1f MB", b / 1e6) : fmt("%u KB", (unsigned)((b + 999) / 1000)); }
+std::string clockText() {
+  time_t t = time(nullptr);
+  if (t < 1750000000) return "--:--";
+  t += settings.tzMin * 60;
+  struct tm m;
+  gmtime_r(&t, &m);
+  return fmt("%d:%02d", m.tm_hour, m.tm_min);
+}
+const char* where(storage::Where w) { return w == storage::Where::Sd ? "SD card" : "Internal"; }
+
+void loadTheme() {
+  const auto& p = theme::palette(settings.theme);
+  kCream = p.text; kMuted = p.muted; kWood = p.panel; kWoodLit = p.lit; kEdge = p.edge; kBlaze = p.accent; kRed = p.alert; kMoss = p.go; kInk = p.ink;
+  constexpr int N = 466;
+  if (!scene.data) scene.data = (const uint8_t*)heap_caps_malloc(N * N * 2, MALLOC_CAP_SPIRAM);
+  if (!scene.data) return;
+  scene.header.magic = LV_IMAGE_HEADER_MAGIC;
+  scene.header.cf = LV_COLOR_FORMAT_RGB565;
+  scene.header.w = scene.header.h = N;
+  scene.header.stride = N * 2;
+  scene.data_size = N * N * 2;
+  theme::paint(settings.theme, (uint16_t*)scene.data, N);
+}
+
+// ---------- map ----------
+void buildMap() {
+  const bool ring = settings.theme == theme::Compass;
+  const int in = ring ? theme::kRing - 4 : 0;  // controls sit inside the compass ring
+  mapScr = lv_obj_create(nullptr);
+  lv_obj_remove_flag(mapScr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(mapScr, lv_color_black(), 0);
+  mapview::create(mapScr);
+  if (ring) theme::compassRing(mapScr);
+  hudPill = box(mapScr);
+  lv_obj_set_size(hudPill, ring ? 200 : 232, 40);
+  lv_obj_align(hudPill, LV_ALIGN_TOP_MID, 0, ring ? 56 : 14);
+  lv_obj_set_style_radius(hudPill, 20, 0);
+  lv_obj_set_style_bg_color(hudPill, C(kInk), 0);
+  lv_obj_set_style_bg_opa(hudPill, 225, 0);
+  hudGps = text(hudPill, &icon_s, kMuted, IC_SATELLITE);
+  lv_obj_align(hudGps, LV_ALIGN_LEFT_MID, ring ? 14 : 24, 0);
+  hudTime = text(hudPill, &font_m, kCream, "--:--");
+  lv_obj_align(hudTime, LV_ALIGN_CENTER, ring ? -20 : -16, 1);
+  hudBat = theme::battery(hudPill);
+  lv_obj_align(hudBat, LV_ALIGN_RIGHT_MID, ring ? -2 : -10, 0);
+
+  lv_obj_align(roundBtn(mapScr, 60, IC_PLUS, kWood, kCream, [] { mapview::setZoom(mapview::zoom() + 1); }), LV_ALIGN_RIGHT_MID, -14 - in, -42);
+  lv_obj_align(roundBtn(mapScr, 60, IC_MINUS, kWood, kCream, [] { mapview::setZoom(mapview::zoom() - 1); }), LV_ALIGN_RIGHT_MID, -14 - in, 42);
+  hudFollow = roundBtn(mapScr, 60, IC_CURRENT_LOCATION, kWood, kCream, [] { mapview::setFollow(true); });
+  lv_obj_align(hudFollow, LV_ALIGN_LEFT_MID, 14 + in, -42);
+  lv_obj_align(roundBtn(mapScr, 60, IC_TREKKING, kWood, kBlaze, showMenu), LV_ALIGN_LEFT_MID, 14 + in, 42);
+
+  hudRec = box(mapScr);
+  lv_obj_set_size(hudRec, 196, 52);
+  lv_obj_align(hudRec, LV_ALIGN_BOTTOM_MID, 0, -20 - in);
+  lv_obj_set_style_radius(hudRec, 26, 0);
+  lv_obj_set_style_bg_color(hudRec, C(kWood), 0);
+  lv_obj_set_style_bg_opa(hudRec, 240, 0);
+  lv_obj_set_style_border_color(hudRec, C(kEdge), 0);
+  lv_obj_set_style_border_width(hudRec, 2, 0);
+  lv_obj_center(text(hudRec, &font_m, kCream, "Start hike"));
+  click(hudRec, showHike);
+
+  hudScaleBar = box(mapScr);
+  lv_obj_set_style_border_color(hudScaleBar, C(0x2E2A22), 0);
+  lv_obj_set_style_border_width(hudScaleBar, 3, 0);
+  lv_obj_set_style_border_side(hudScaleBar, (lv_border_side_t)(LV_BORDER_SIDE_BOTTOM | LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_RIGHT), 0);
+  hudScale = text(mapScr, &font_s, 0x2E2A22, "");
+
+  hudHint = box(mapScr);
+  lv_obj_set_size(hudHint, 216, 94);
+  lv_obj_align(hudHint, LV_ALIGN_CENTER, 0, 74);
+  lv_obj_set_style_radius(hudHint, 18, 0);
+  lv_obj_set_style_bg_color(hudHint, C(kWood), 0);
+  lv_obj_set_style_bg_opa(hudHint, 250, 0);
+  lv_obj_set_style_border_color(hudHint, C(kEdge), 0);
+  lv_obj_set_style_border_width(hudHint, 2, 0);
+  lv_obj_align(text(hudHint, &font_m, kCream, "No map here yet"), LV_ALIGN_TOP_MID, 0, 10);
+  lv_obj_align(text(hudHint, &font_m, kBlaze, "Get maps"), LV_ALIGN_BOTTOM_MID, 0, -12);
+  lv_obj_add_flag(hudHint, LV_OBJ_FLAG_HIDDEN);
+  click(hudHint, showGetMaps);
+}
+void updateMap() {
+  Fix f = gps::last();
+  lv_label_set_text(hudTime, clockText().c_str());
+  lv_obj_set_style_text_color(hudGps, C(f.valid ? (f.hdop < 3 ? 0x8FD16A : kBlaze) : kRed), 0);
+  lv_obj_invalidate(hudBat);
+  const int in = settings.theme == theme::Compass ? theme::kRing - 4 : 0;
+  lv_obj_set_style_bg_color(hudFollow, C(mapview::follow() ? kMoss : kWood), 0);
+  lv_obj_t* l = lv_obj_get_child(hudRec, 0);
+  auto st = recorder::state();
+  if (st == recorder::State::Idle) lv_label_set_text(l, "Start hike");
+  else lv_label_set_text(l, (st == recorder::State::Paused ? std::string("Paused") : dist(recorder::stats().dist)).c_str());
+  lv_obj_set_style_bg_color(hudRec, C(st == recorder::State::Recording ? kRed : st == recorder::State::Paused ? 0x7A5A1E : kWood), 0);
+  float unit = settings.imperial ? 0.3048f : 1.f, mpp = mapview::metersPerPx() / unit, target = 90 * mpp, mile = 5280;
+  float nice = 1;
+  bool big = settings.imperial ? target > mile / 2 : target >= 1000;
+  float t = settings.imperial && big ? target / mile : target;
+  nice = powf(10, floorf(log10f(t)));
+  if (t / nice >= 5) nice *= 5; else if (t / nice >= 2) nice *= 2;
+  float px = nice * (settings.imperial && big ? mile : 1) / mpp;
+  lv_label_set_text(hudScale, settings.imperial ? (big ? fmt("%g mi", nice) : fmt("%g ft", nice)).c_str() : (big ? fmt("%g km", nice / 1000) : fmt("%g m", nice)).c_str());
+  uint32_t ink = mapview::ink();
+  lv_obj_set_style_text_color(hudScale, C(ink), 0);
+  lv_obj_set_style_border_color(hudScaleBar, C(ink), 0);
+  lv_obj_set_size(hudScaleBar, (int)px, 8);
+  lv_obj_align(hudScaleBar, LV_ALIGN_BOTTOM_MID, 0, -82 - in);
+  lv_obj_align(hudScale, LV_ALIGN_BOTTOM_MID, 0, -92 - in);
+  (mapview::coveredHere() ? lv_obj_add_flag : lv_obj_remove_flag)(hudHint, LV_OBJ_FLAG_HIDDEN);
+}
+void showMap() { pageTick = updateMap; load(mapScr); mapview::setZoom(mapview::zoom()); updateMap(); }
+
+// ---------- menu: seven stops around a compass ring ----------
+void showMenu() {
+  lv_obj_t* s = blank();
+  struct Item { const char *icon, *name; Fn f; };
+  static const Item items[] = {{IC_MAP_2, "Map", showMap}, {IC_TREKKING, "Hike", showHike}, {IC_ROUTE, "Trails", showTrails}, {IC_DOWNLOAD, "Get maps", showGetMaps},
+                               {IC_PLAYER_RECORD, "Voice", showVoice}, {IC_ALERT_TRIANGLE, "SOS", showSos},
+                               {IC_STACK_2, "Storage", showStorage}, {IC_WIFI, "Wi-Fi", showWifi}, {IC_SETTINGS, "Settings", showSettings}};
+  for (int i = 0; i < 9; i++) {
+    float a = (i * 360.f / 9 - 90) * (float)M_PI / 180;
+    lv_obj_t* b = box(s);
+    lv_obj_set_size(b, 108, 108);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(b, C(kWood), 0);
+    lv_obj_set_style_bg_opa(b, 240, 0);
+    lv_obj_set_style_border_color(b, C(kEdge), 0);
+    lv_obj_set_style_border_width(b, 2, 0);
+    lv_obj_set_style_bg_color(b, C(kWoodLit), LV_STATE_PRESSED);
+    lv_obj_align(b, LV_ALIGN_CENTER, (int)(172 * cosf(a)), (int)(172 * sinf(a)));
+    lv_obj_align(text(b, &icon_m, kBlaze, items[i].icon), LV_ALIGN_CENTER, 0, -14);
+    lv_obj_align(text(b, &font_s, kCream, items[i].name), LV_ALIGN_CENTER, 0, 24);
+    click(b, items[i].f);
+  }
+  lv_obj_t* t = text(s, &font_l, kCream, "");
+  lv_obj_t* d = text(s, &font_s, kMuted, "");
+  lv_obj_set_style_text_align(d, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_t* bt = theme::battery(s);
+  lv_obj_align(bt, LV_ALIGN_CENTER, 0, 10);
+  pageTick = [t, d, bt] {
+    lv_label_set_text(t, clockText().c_str());
+    Fix f = gps::last();
+    lv_obj_invalidate(bt);
+    lv_label_set_text(d, (f.valid ? height(f.alt) : fmt("%d satellites", f.inView)).c_str());
+    lv_obj_align(t, LV_ALIGN_CENTER, 0, -26);
+    lv_obj_align(d, LV_ALIGN_CENTER, 0, 42);
+  };
+  load(s);
+  pageTick();
+}
+
+// ---------- hike ----------
+void showHike() {
+  lv_obj_t* s = blank();
+  auto stat = [&](int x, int y, const char* name) {
+    lv_obj_align(text(s, &font_s, kMuted, name), LV_ALIGN_CENTER, x, y - 22);
+    lv_obj_t* v = text(s, &font_m, kCream, "-");
+    lv_obj_align(v, LV_ALIGN_CENTER, x, y + 5);
+    return v;
+  };
+  lv_obj_t* status = text(s, &font_s, kBlaze, "");
+  lv_obj_t* big = text(s, &font_xl, kCream, "0.00");
+  lv_obj_t* unit = text(s, &font_s, kMuted, settings.imperial ? "miles" : "kilometres");
+  lv_obj_align(unit, LV_ALIGN_CENTER, 0, -74);
+  lv_obj_t *tm = stat(-122, -22, "Time"), *sp = stat(0, -22, "Speed"), *al = stat(122, -22, "Altitude"), *up = stat(-122, 48, "Climbed"), *dn = stat(0, 48, "Descended"),
+           *mv = stat(122, 48, "Moving");
+  using recorder::State;
+  auto st = recorder::state();
+  auto place = [&](lv_obj_t* b, int x) { lv_obj_align(b, LV_ALIGN_CENTER, x, 134); };
+  if (st == State::Idle) {
+    lv_obj_t* b = wideBtn(s, "Start hike", kBlaze, [] {
+      if (!recorder::start()) confirm("Can't record", "There is no free space for a new track. Delete a map or insert an SD card.", "Open storage", showStorage, showHike);
+      else { mapview::setFollow(true); showHike(); }
+    });
+    lv_obj_set_width(b, 230);
+    place(b, 0);
+  } else {
+    place(roundBtn(s, 76, st == State::Recording ? IC_PLAYER_PAUSE : IC_PLAYER_PLAY, kMoss, kCream, [st] { st == State::Recording ? recorder::pause() : recorder::resume(); showHike(); }), -52);
+    place(roundBtn(s, 76, IC_FLAG, kRed, kCream, [] {
+      page("Finish hike?", showHike);
+      note("Your track is saved as a GPX file.", kCream);
+      wideBtn(body, "Finish and save", kBlaze, [] {
+        std::string p = recorder::finish();
+        for (auto& f : storage::list("tracks", ".gpx")) if (f.path == p) return showTrail(f);
+        showTrails();
+      });
+      wideBtn(body, "Keep hiking", kMoss, showHike);
+    }), 52);
+  }
+  lv_obj_align(roundBtn(s, 56, IC_MAP_2, kWood, kCream, showMap), LV_ALIGN_BOTTOM_MID, 0, -8);
+  pageTick = [=] {
+    TrackStats t = recorder::stats();
+    Fix f = gps::last();
+    auto state = recorder::state();
+    lv_label_set_text(status, recorder::lowSpace() ? "Storage full: track stopped" : !f.valid ? fmt("Finding satellites (%d in view)", f.inView).c_str()
+                      : state == State::Recording ? "Recording" : state == State::Paused ? "Paused" : "Ready to go");
+    lv_obj_align(status, LV_ALIGN_TOP_MID, 0, 44);
+    lv_label_set_text(big, fmt("%.2f", t.dist / (settings.imperial ? 1609.34f : 1000.f)).c_str());
+    lv_obj_align(big, LV_ALIGN_CENTER, 0, -118);
+    lv_label_set_text(tm, hms(recorder::elapsed()).c_str());
+    lv_label_set_text(sp, f.valid ? speed(f.speed).c_str() : "-");
+    lv_label_set_text(al, f.valid ? height(f.alt).c_str() : "-");
+    lv_label_set_text(up, height(t.up).c_str());
+    lv_label_set_text(dn, height(t.down).c_str());
+    lv_label_set_text(mv, hms(t.moving).c_str());
+  };
+  load(s);
+  pageTick();
+}
+
+// ---------- saved trails ----------
+// ---------- voice notes ----------
+void showVoice() {
+  using audio::State;
+  if (audio::state() == State::Recording) {
+    lv_obj_t* s = blank();
+    lv_obj_align(text(s, &font_m, kRed, "Recording"), LV_ALIGN_CENTER, 0, -120);
+    lv_obj_t* t = text(s, &font_xl, kCream, "0:00");
+    lv_obj_t* bar = box(s);
+    lv_obj_set_size(bar, 260, 14);
+    lv_obj_align(bar, LV_ALIGN_CENTER, 0, 20);
+    lv_obj_set_style_radius(bar, 7, 0);
+    lv_obj_set_style_bg_color(bar, C(kWood), 0);
+    lv_obj_set_style_bg_opa(bar, 255, 0);
+    lv_obj_t* fill = box(bar);
+    lv_obj_set_style_radius(fill, 7, 0);
+    lv_obj_set_style_bg_color(fill, C(kBlaze), 0);
+    lv_obj_set_style_bg_opa(fill, 255, 0);
+    lv_obj_align(roundBtn(s, 96, IC_PLAYER_STOP, kRed, kCream, [] { audio::stop(); showVoice(); }), LV_ALIGN_CENTER, 0, 110);
+    pageTick = [=] {
+      if (audio::state() != State::Recording) return showVoice();
+      uint32_t n = audio::seconds();
+      lv_label_set_text(t, fmt("%u:%02u", (unsigned)(n / 60), (unsigned)(n % 60)).c_str());
+      lv_obj_align(t, LV_ALIGN_CENTER, 0, -50);
+      lv_obj_set_size(fill, std::max(14, 260 * audio::level() / 100), 14);
+      lv_display_trigger_activity(nullptr);
+    };
+    load(s);
+    pageTick();
+    return;
+  }
+  page("Voice notes", showMenu);
+  if (audio::error()[0]) note(audio::error(), kRed);
+  wideBtn(body, "Record a note", kBlaze, [] {
+    auto w = storage::sdReady() ? storage::Where::Sd : storage::Where::Internal;
+    uint64_t room = storage::freeBytes(w);
+    if (room < 1500000) return confirm("Storage full", "Delete a map or an old note first.", "Open storage", showStorage, showVoice);
+    time_t t = time(nullptr) + settings.tzMin * 60;
+    struct tm m;
+    gmtime_r(&t, &m);
+    audio::record(storage::root(w) + "/voice/" + fmt("Note %04d-%02d-%02d %02d%02d%02d.wav", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min, m.tm_sec), room - 1000000);
+    showVoice();
+  });
+  auto v = storage::list("voice", ".wav");
+  size_t n = 0;
+  for (auto& f : v) {
+    if (n++ >= 60) break;
+    unsigned sec = f.size > 44 ? (unsigned)((f.size - 44) / 32000) : 0;
+    sign(IC_PLAYER_PLAY, f.name, fmt("%u:%02u, ", sec / 60, sec % 60) + where(f.where), [f] {
+      page("Voice note", showVoice);
+      note(f.name, kCream);
+      lv_obj_t* now = note("");
+      wideBtn(body, "Play", kBlaze, [f] { if (audio::state() == State::Playing) audio::stop(); else audio::play(f.path); });
+      wideBtn(body, "Delete", kRed, [f] { confirm("Delete note?", f.name + " will be gone for good.", "Delete", [f] { storage::remove(f.path); showVoice(); }, showVoice); });
+      pageTick = [now] {
+        uint32_t n = audio::seconds();
+        lv_label_set_text(now, audio::state() == State::Playing ? fmt("Playing %u:%02u. Tap Play to stop.", (unsigned)(n / 60), (unsigned)(n % 60)).c_str() : audio::error());
+      };
+    });
+  }
+  if (v.empty()) note("Notes you record are kept here and on your SD card.");
+}
+
+// ---------- SOS ----------
+std::string sosPosition() {
+  Fix f = gps::last();
+  if (f.lat == 0 && f.lon == 0) return fmt("No position yet\n%d satellites in view", f.inView);
+  std::string s = fmt("%.5f %c\n%.5f %c", fabs(f.lat), f.lat < 0 ? 'S' : 'N', fabs(f.lon), f.lon < 0 ? 'W' : 'E');
+  return s + (f.valid ? "\n" + height(f.alt) : "\nLast known");
+}
+void showSosSignal(bool sound) {
+  lv_obj_t* s = blank();
+  lv_obj_set_style_bg_image_src(s, nullptr, 0);
+  lv_obj_t* h = text(s, &font_xl, 0xFFFFFF, "SOS");
+  lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 50);
+  lv_obj_t* p = text(s, &font_l, 0xFFFFFF, "");
+  lv_obj_set_style_text_align(p, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_t* q = text(s, &font_s, 0xFFFFFF, "Hold anywhere to stop");
+  lv_obj_align(q, LV_ALIGN_BOTTOM_MID, 0, -50);
+  lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(s, [](lv_event_t*) { showSos(); }, LV_EVENT_LONG_PRESSED, nullptr);
+  load(s);
+  board::setBrightness(255);
+  static lv_obj_t *S, *H, *P, *Q;
+  S = s; H = h; P = p; Q = q;
+  auto tick = [](lv_timer_t*) {
+    static int last = -1;
+    static uint32_t moved = 0;
+    int on = audio::morseOn();
+    if (!moved || millis() - moved > 1000) { moved = millis(); lv_label_set_text(P, sosPosition().c_str()); lv_obj_center(P); lv_display_trigger_activity(nullptr); }
+    if (on == last && lv_color_eq(lv_obj_get_style_bg_color(S, LV_PART_MAIN), lv_color_hex(on ? 0xFFFFFF : 0x000000))) return;
+    last = on;
+    lv_obj_set_style_bg_color(S, lv_color_hex(on ? 0xFFFFFF : 0x000000), 0);
+    for (auto* o : {H, P, Q}) lv_obj_set_style_text_color(o, lv_color_hex(on ? 0x000000 : 0xFFFFFF), 0);
+  };
+  sosTimer = lv_timer_create(tick, 25, nullptr);
+  if (sound) audio::signal();
+}
+void showSos() {
+  page("SOS", showMenu);
+  lv_obj_t* p = text(body, &font_l, kCream, sosPosition().c_str());
+  lv_obj_set_style_text_align(p, LV_TEXT_ALIGN_CENTER, 0);
+  wideBtn(body, "Flash and sound SOS", kRed, [] { showSosSignal(true); });
+  wideBtn(body, "Flash only", kWood, [] { showSosSignal(false); });
+  note("This cannot call for help. Phone the emergency number and read out the position above.");
+  pageTick = [p] { lv_label_set_text(p, sosPosition().c_str()); };
+}
+
+
+void showTrails() {
+  page("Trails", showMenu);
+  if (!mapview::route().empty()) sign(IC_MAP_OFF, "Hide shown trail", "", [] { mapview::clearRoute(); showTrails(); });
+  auto t = storage::list("tracks", ".gpx"), r = storage::list("routes", ".gpx");
+  for (auto& f : r) sign(IC_ROUTE, f.name, std::string("Imported route, ") + where(f.where), [f] { showTrail(f); });
+  size_t n = 0;
+  for (auto& f : t) { if (n++ >= 60) break; sign(IC_TREKKING, f.name, bytes(f.size) + ", " + where(f.where), [f] { showTrail(f); }); }
+  if (t.empty() && r.empty()) note("Hikes you record appear here. You can also send GPX routes from the Quester app on your laptop.");
+}
+void showTrail(const storage::FileInfo& f) {
+  TrackStats st;
+  std::vector<float> ele;
+  if (FILE* h = fopen(f.path.c_str(), "rb")) {
+    int step = 1, i = 0;
+    readGpx(h, [&](const TrackPoint& p) {
+      st.add(p);
+      if (i++ % step == 0) ele.push_back(p.ele);
+      if (ele.size() >= 400) { for (size_t k = 0; k < 200; k++) ele[k] = ele[k * 2]; ele.resize(200); step *= 2; }
+    });
+    fclose(h);
+  }
+  page("Trail", showTrails);
+  note(f.name, kCream);
+  if (ele.size() > 3 && st.maxEle > st.minEle) {
+    lv_obj_t* c = lv_chart_create(body);
+    lv_obj_set_size(c, 360, 104);
+    lv_obj_set_style_bg_color(c, C(kInk), 0);
+    lv_obj_set_style_bg_opa(c, 190, 0);
+    lv_obj_set_style_border_color(c, C(kEdge), 0);
+    lv_obj_set_style_border_width(c, 2, 0);
+    lv_obj_set_style_radius(c, 14, 0);
+    lv_obj_set_style_size(c, 0, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_line_width(c, 4, LV_PART_ITEMS);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_chart_set_div_line_count(c, 0, 0);
+    lv_chart_set_type(c, LV_CHART_TYPE_LINE);
+    float pad = std::max(5.f, (st.maxEle - st.minEle) * .1f);
+    lv_chart_set_axis_range(c, LV_CHART_AXIS_PRIMARY_Y, (int)(st.minEle - pad), (int)(st.maxEle + pad));
+    lv_chart_set_point_count(c, ele.size());
+    auto* s = lv_chart_add_series(c, C(kBlaze), LV_CHART_AXIS_PRIMARY_Y);
+    for (float e : ele) lv_chart_set_next_value(c, s, (int)e);
+    note(height(st.minEle) + " to " + height(st.maxEle));
+  }
+  uint32_t dur = st.end > st.start ? st.end - st.start : 0;
+  note(dist(st.dist) + (dur ? "   " + hms(dur) : "") + "\n+" + height(st.up) + "   -" + height(st.down), kCream);
+  wideBtn(body, "Show on map", kBlaze, [f] { if (mapview::showRoute(f.path)) showMap(); });
+  wideBtn(body, "Delete", kRed, [f] { confirm("Delete trail?", f.name + " will be gone for good.", "Delete", [f] { if (mapview::route() == f.path) mapview::clearRoute(); storage::remove(f.path); showTrails(); }, [f] { showTrail(f); }); });
+}
+
+// ---------- get maps ----------
+struct Choice { std::string name; double lat = 0, lon = 0; bool fixed = false; download::Area box{}; int radius = 1, source = 0; bool high = false, relief = true; storage::Where where = storage::Where::Sd; } pick;
+constexpr int kRadius[] = {5, 10, 20, 35, 50};
+
+struct Async { volatile int state = 0; bool ok = false; std::vector<net::Place> places; std::string q; bool parks = false; double lat, lon; } job;
+void startSearch(bool parks, const std::string& q) {
+  if (job.state == 1) return;
+  job.state = 1; job.parks = parks; job.q = q;
+  Fix f = gps::last();
+  if (f.valid) { job.lat = f.lat; job.lon = f.lon; } else mapview::center(job.lat, job.lon);
+  if (xTaskCreatePinnedToCore([](void*) {
+    for (int i = 0; i < 60 && net::state() != net::State::Online; i++) delay(250);
+    job.ok = job.parks ? net::parksNear(job.lat, job.lon, job.places) : net::searchPlaces(job.q, job.places);
+    job.state = 2;
+    vTaskDelete(nullptr);
+  }, "search", 10240, nullptr, 2, nullptr, 0) != pdPASS) { job.ok = false; job.state = 2; }
+}
+bool needWifi() {
+  if (net::state() == net::State::Online || net::state() == net::State::Connecting) return false;
+  if (!settings.networks.empty() && net::state() == net::State::Off) { net::setEnabled(true); return false; }
+  page("Wi-Fi needed", showMenu);
+  note("Connect to Wi-Fi once to download. After that the map works with no signal at all.", kCream);
+  wideBtn(body, "Choose a network", kBlaze, showWifi);
+  return true;
+}
+void showGetMaps() {
+  if (download::busy() || download::progress().phase == download::Phase::Done) return showBuild();
+  if (needWifi()) return;
+  if (!storage::sdReady()) pick.where = storage::Where::Internal;
+  page("Get maps", showMenu);
+  auto choose = [](int src, const char* name) { pick.source = src; pick.fixed = false; pick.name = name; mapview::center(pick.lat, pick.lon); };
+  Fix f = gps::last();
+  sign(IC_CURRENT_LOCATION, "Around me", f.valid ? "Uses your GPS position" : "Waiting for a GPS fix", [choose] {
+    Fix g = gps::last();
+    if (!g.valid) return;
+    choose(0, "Around me");
+    pick.lat = g.lat; pick.lon = g.lon;
+    showBuild();
+  }, f.valid ? kBlaze : kMuted);
+  sign(IC_MAP_2, "Where the map is", "Any spot you have panned to", [choose] { choose(1, "Map area"); showBuild(); });
+  sign(IC_SEARCH, "Search any place", "Town, trail, mountain, park", showSearch);
+  sign(IC_TREES, "Parks nearby", "Download a whole park", [] { startSearch(true, ""); showPlaces(true); });
+}
+void showSearch() {
+  showKeyboard("Search", "", false, [](std::string q) { if (q.empty()) return; startSearch(false, q); showPlaces(false); }, showGetMaps);
+}
+void showPlaces(bool parks) {
+  page(parks ? "Parks nearby" : "Results", showGetMaps);
+  note("Searching...");
+  pageTick = [parks] {
+    if (job.state != 2) return;
+    job.state = 0;
+    lv_obj_clean(body);
+    if (!job.ok) { note("The search service did not answer. Check Wi-Fi and try again."); return; }
+    if (job.places.empty()) { note(parks ? "No named parks found around here. Search any place instead." : "Nothing found. Try a shorter name."); return; }
+    for (auto& p : job.places)
+      sign(p.park ? IC_TREES : IC_MAP_PIN, p.name, p.detail.empty() ? " " : p.detail, [p] {
+        pick.name = p.name; pick.lat = p.lat; pick.lon = p.lon; pick.source = 2;
+        // Parks and other large features come with their own outline; pad it by a kilometre.
+        double km = geo::distance(p.minLat, p.minLon, p.maxLat, p.maxLon) / 1000;
+        pick.fixed = p.park || (km > 4 && km < 160);
+        auto a = download::around(p.minLat, p.minLon, 1), b = download::around(p.maxLat, p.maxLon, 1);
+        pick.box = {a.minLat, a.minLon, b.maxLat, b.maxLon};
+        showBuild();
+      });
+  };
+}
+void showBuild() {
+  using download::Phase;
+  auto pr = download::progress();
+  if (pr.phase == Phase::Idle) {
+    page("New map", showGetMaps);
+    note(pick.name, kBlaze);
+    if (pick.source == 2) sign(IC_LAYERS_INTERSECT, pick.fixed ? "Whole area" : "Radius", pick.fixed ? "Tap to use a radius instead" : "Tap to use the full outline", [] { pick.fixed = !pick.fixed; showBuild(); });
+    if (!pick.fixed) {
+      int km = kRadius[pick.radius];
+      sign(IC_RULER_2, settings.imperial ? fmt("%d mile radius", (int)lroundf(km * .621f)) : fmt("%d km radius", km), "Tap to change", [] { pick.radius = (pick.radius + 1) % 5; showBuild(); });
+    }
+    sign(IC_ROUTE, pick.high ? "High detail" : "Standard detail", pick.high ? "Every building and path, about 3x size" : "Trails, water, peaks, roads", [] { pick.high = !pick.high; showBuild(); });
+    sign(IC_MOUNTAIN, pick.relief ? "Contours included" : "No contours", "Elevation lines and hill shading", [] { pick.relief = !pick.relief; showBuild(); });
+    sign(pick.where == storage::Where::Sd ? IC_DEVICE_SD_CARD : IC_CPU, fmt("Save to %s", pick.where == storage::Where::Sd ? "SD card" : "internal"),
+         bytes(storage::freeBytes(pick.where)) + " free" + (storage::sdReady() ? "" : ", no SD card"), [] {
+           pick.where = pick.where == storage::Where::Internal && storage::sdReady() ? storage::Where::Sd : storage::Where::Internal;
+           showBuild();
+         });
+    wideBtn(body, "Check size", kBlaze, [] {
+      download::Request r;
+      r.name = pick.name;
+      r.area = pick.fixed ? pick.box : download::around(pick.lat, pick.lon, kRadius[pick.radius]);
+      r.maxZoom = pick.high ? 15 : 14;
+      r.relief = pick.relief;
+      r.where = pick.where;
+      download::plan(r);
+      showBuild();
+    });
+    return;
+  }
+  // Progress runs around the rim of the screen.
+  lv_obj_t* s = blank();
+  lv_obj_t* arc = lv_arc_create(s);
+  lv_obj_set_size(arc, 446, 446);
+  lv_obj_center(arc);
+  lv_arc_set_rotation(arc, 270);
+  lv_arc_set_bg_angles(arc, 0, 360);
+  lv_arc_set_range(arc, 0, 1000);
+  lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
+  lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_style_arc_width(arc, 14, 0);
+  lv_obj_set_style_arc_color(arc, C(kWood), 0);
+  lv_obj_set_style_arc_width(arc, 14, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(arc, C(kBlaze), LV_PART_INDICATOR);
+  lv_obj_t* title = text(s, &font_l, kCream, "");
+  lv_obj_t* name = text(s, &font_m, kBlaze, pr.name.c_str());
+  lv_obj_t* info = text(s, &font_m, kMuted, "");
+  lv_obj_set_width(info, 330);
+  lv_label_set_long_mode(info, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(info, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(title, LV_ALIGN_CENTER, 0, -112);
+  lv_obj_align(name, LV_ALIGN_CENTER, 0, -70);
+  lv_obj_align(info, LV_ALIGN_CENTER, 0, -8);
+  lv_obj_t* act = wideBtn(s, "Cancel", kWood, [] {
+    switch (download::progress().phase) {
+      case Phase::Ready: if (download::progress().total + 65536 < storage::freeBytes(download::request().where)) download::start(); return;
+      case Phase::Done: {
+        auto a = download::request().area;
+        download::reset();
+        mapview::setFollow(false);
+        mapview::setCenter((a.minLat + a.maxLat) / 2, (a.minLon + a.maxLon) / 2);
+        mapview::reloadStyle();
+        return showMap();
+      }
+      case Phase::Failed: case Phase::Cancelled: download::reset(); return showGetMaps();
+      default: download::cancel();
+    }
+  });
+  lv_obj_set_width(act, 220);
+  lv_obj_align(act, LV_ALIGN_CENTER, 0, 88);
+  lv_obj_align(roundBtn(s, 56, IC_CHEVRON_LEFT, kWood, kCream, [] {
+    auto p = download::progress().phase;
+    if (p == Phase::Ready || p == Phase::Failed || p == Phase::Cancelled) { download::reset(); while (download::busy()) delay(10); download::reset(); showBuild(); }
+    else showMenu();
+  }), LV_ALIGN_BOTTOM_MID, 0, -26);
+  pageTick = [=] {
+    auto p = download::progress();
+    auto freeB = storage::freeBytes(download::request().where);
+    bool fits = p.total + 65536 < freeB;
+    const char *t = "", *a = "Cancel";
+    std::string i;
+    switch (p.phase) {
+      case Phase::Planning: t = "Surveying"; i = "Working out the exact size"; break;
+      case Phase::Ready: t = "Ready"; i = bytes(p.total) + (fits ? " to download\n" : " needed\n") + bytes(freeB) + " free on " + where(download::request().where); a = fits ? "Download" : "Too big"; break;
+      case Phase::Map: t = "Trails"; break;
+      case Phase::Relief: t = "Terrain"; break;
+      case Phase::Finishing: t = "Finishing"; break;
+      case Phase::Done: t = "Map ready"; i = "Works with no signal from now on"; a = "Open map"; break;
+      case Phase::Failed: t = "Stopped"; i = p.error; a = "Start over"; break;
+      case Phase::Cancelled: t = "Cancelled"; i = "Nothing was kept"; a = "Start over"; break;
+      default: break;
+    }
+    if (i.empty()) i = bytes(p.done) + " of " + bytes(p.total) + fmt("\n%.0f KB/s", p.kbps);
+    lv_arc_set_value(arc, p.total ? (int)(p.done * 1000 / p.total) : 0);
+    lv_label_set_text(title, t);
+    lv_label_set_text(info, i.c_str());
+    lv_label_set_text(lv_obj_get_child(act, 0), a);
+  };
+  load(s);
+  pageTick();
+}
+
+// ---------- storage ----------
+void showStorage() {
+  page("Storage", showMenu);
+  auto bar = [](storage::Where w, const char* icon, const char* name) {
+    uint64_t t = storage::total(w), fr = storage::freeBytes(w);
+    lv_obj_t* r = plank(body, 88);
+    lv_obj_align(text(r, &icon_m, kBlaze, icon), LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_align(text(r, &font_m, kCream, name), LV_ALIGN_TOP_LEFT, 64, 8);
+    lv_obj_align(text(r, &font_s, kMuted, (bytes(fr) + " free of " + bytes(t)).c_str()), LV_ALIGN_TOP_LEFT, 64, 37);
+    lv_obj_t* b = lv_bar_create(r);
+    lv_obj_set_size(b, 276, 8);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, 64, -11);
+    lv_obj_set_style_bg_color(b, C(kInk), 0);
+    lv_obj_set_style_bg_opa(b, 255, 0);
+    lv_obj_set_style_bg_color(b, C(kMoss), LV_PART_INDICATOR);
+    lv_bar_set_value(b, t ? (int)((t - fr) * 100 / t) : 0, LV_ANIM_OFF);
+  };
+  bar(storage::Where::Internal, IC_CPU, "Internal");
+  if (storage::sdReady()) bar(storage::Where::Sd, IC_DEVICE_SD_CARD, "SD card");
+  else if (storage::sdPresentUnreadable())
+    sign(IC_ALERT_TRIANGLE, "SD card not readable", "Needs FAT32. Tap for options", [] {
+      confirm("Format card?", "This card is not FAT32 (cards over 32 GB usually ship as exFAT). Formatting erases everything on it.", "Erase and format", [] {
+        page("Formatting", showStorage);
+        note("This can take a minute...", kCream);
+        lv_refr_now(nullptr);
+        if (storage::formatSd()) showStorage();
+        else { lv_obj_clean(body); note("Formatting failed. Try the card in a computer.", kCream); }
+      }, showStorage);
+    });
+  else sign(IC_DEVICE_SD_CARD, "No SD card", "Insert one and tap to check", [] { storage::mountSd(); maps.rescan(); mapview::reloadStyle(); showStorage(); }, kMuted);
+  note("Installed maps");
+  auto l = maps.list();
+  for (auto& m : l)
+    sign(IC_MAP_2, m.name, bytes(m.size) + ", " + where(m.where) + (m.relief ? ", contours" : ""), [m] {
+      page("Map", showStorage);
+      note(m.name, kBlaze);
+      note(fmt("%s on %s\nZoom detail %d", bytes(m.size).c_str(), where(m.where), m.maxZoom), kCream);
+      wideBtn(body, "Open", kBlaze, [m] { mapview::setFollow(false); mapview::setCenter((m.minLat + m.maxLat) / 2, (m.minLon + m.maxLon) / 2); showMap(); });
+      wideBtn(body, "Delete", kRed, [m] { confirm("Delete map?", m.name + " can be downloaded again later.", "Delete", [m] { maps.remove(m.path); mapview::reloadStyle(); showStorage(); }, showStorage); });
+    });
+  if (l.empty()) sign(IC_DOWNLOAD, "Get your first map", "", showGetMaps);
+}
+
+// ---------- wi-fi ----------
+void showWifi() {
+  page("Wi-Fi", showMenu);
+  static int lastState; static bool lastScan; static size_t lastN;
+  using net::State;
+  State st = net::state();
+  lastState = (int)st; lastScan = net::scanning(); lastN = net::results().size();
+  const char* t = st == State::Online ? "Connected" : st == State::Connecting ? "Connecting" : st == State::Hotspot ? "Hotspot on" : st == State::Off ? "Off" : "Not connected";
+  sign(st == State::Off ? IC_WIFI_OFF : IC_WIFI, t, st == State::Off ? "Tap to turn on" : (st == State::Failed ? std::string("Pick a network below") : net::ssid()) + ". Tap to turn off",
+       [] { if (net::state() == State::Off) { net::setEnabled(true); if (settings.networks.empty()) net::scan(); } else net::setEnabled(false); showWifi(); }, st == State::Online || st == State::Hotspot ? 0x8FD16A : kBlaze);
+  if (st == State::Online || st == State::Hotspot) sign(IC_CPU, "Laptop link", "Address and access code", showLink);
+  if (st != State::Hotspot) sign(IC_ANTENNA, "Use without Wi-Fi", "Quester makes its own hotspot", [] { net::startHotspot(); showLink(); });
+  if (st != State::Off && st != State::Hotspot) {
+    sign(IC_REFRESH, net::scanning() ? "Scanning..." : "Scan for networks", "", [] { net::scan(); showWifi(); });
+    for (auto& a : net::results()) {
+      bool known = std::any_of(settings.networks.begin(), settings.networks.end(), [&](auto& n) { return n.first == a.ssid; });
+      sign(IC_WIFI, a.ssid, known ? "Saved" : a.open ? "Open network" : fmt("Secured, %s signal", a.rssi > -60 ? "strong" : a.rssi > -75 ? "fair" : "weak"), [a, known] {
+        if (known) for (auto& n : settings.networks) if (n.first == a.ssid) { auto c = n; net::connect(c.first, c.second); return showWifi(); }
+        if (a.open) { net::connect(a.ssid, ""); return showWifi(); }
+        showKeyboard(a.ssid.c_str(), "", true, [a](std::string p) { net::connect(a.ssid, p); showWifi(); }, showWifi);
+      });
+    }
+  }
+  pageTick = [] { if ((int)net::state() != lastState || net::scanning() != lastScan || net::results().size() != lastN) showWifi(); };
+}
+void showLink() {
+  if (net::state() != net::State::Online && net::state() != net::State::Hotspot) return showWifi();
+  page("Laptop link", showWifi);
+  if (net::state() == net::State::Hotspot) note("Join this Wi-Fi on your laptop:\n" + net::hotspotName() + "\nPassword: " + net::hotspotPass(), kCream);
+  note("Open the Quester app on your laptop and enter", kCream);
+  note("Address  " + net::ip(), kBlaze);
+  note("Access code  " + std::to_string(settings.pin), kBlaze);
+  note("With a USB cable you need neither.");
+}
+
+// ---------- settings ----------
+void showSettings() {
+  int y = body && lv_obj_is_valid(body) ? lv_obj_get_scroll_y(body) : 0;
+  static bool inside = false;
+  page("Settings", [] { inside = false; settings.save(); showMenu(); });
+  auto redo = [] { inside = true; settings.save(); showSettings(); };
+  lv_obj_t* r = plank(body, 84);
+  lv_obj_align(text(r, &icon_m, kBlaze, IC_SUN), LV_ALIGN_LEFT_MID, 14, 0);
+  lv_obj_align(text(r, &font_m, kCream, "Brightness"), LV_ALIGN_TOP_LEFT, 64, 8);
+  lv_obj_t* sl = lv_slider_create(r);
+  lv_obj_set_size(sl, 262, 14);
+  lv_obj_align(sl, LV_ALIGN_BOTTOM_LEFT, 70, -17);
+  lv_slider_set_range(sl, 20, 255);
+  lv_slider_set_value(sl, settings.brightness, LV_ANIM_OFF);
+  lv_obj_set_style_bg_color(sl, C(kBlaze), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(sl, C(kCream), LV_PART_KNOB);
+  lv_obj_set_style_bg_color(sl, C(kInk), 0);
+  lv_obj_set_ext_click_area(sl, 14);
+  lv_obj_add_event_cb(sl, [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(settings.brightness); }, LV_EVENT_VALUE_CHANGED, nullptr);
+  auto flip = [redo](bool Settings::*m, bool map) { return [=] { settings.*m = !(settings.*m); if (map) mapview::reloadStyle(); redo(); }; };
+  sign(IC_COMPASS, std::string("Theme: ") + theme::palette(settings.theme).name, "Tap to change", [] { settings.save(); setTheme((settings.theme + 1) % theme::Count); });
+  if (theme::mapStyle(settings.theme) == 0) sign(settings.night ? IC_MOON : IC_SUN, settings.night ? "Night map" : "Day map", "Night saves battery", flip(&Settings::night, true));
+  sign(IC_RULER_2, settings.imperial ? "Miles and feet" : "Kilometres and metres", "", flip(&Settings::imperial, true));
+  sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
+  sign(IC_MOUNTAIN, settings.relief ? "Hill shading on" : "Hill shading off", "", flip(&Settings::relief, true));
+  sign(IC_CLOCK, settings.sleepSec ? fmt("Screen off after %d s", settings.sleepSec) : std::string("Screen always on"), "Recording continues while it is off", [redo] {
+    static const uint16_t o[] = {15, 30, 60, 180, 0};
+    int i = 0;
+    while (i < 4 && o[i] != settings.sleepSec) i++;
+    settings.sleepSec = o[(i + 1) % 5];
+    redo();
+  });
+  sign(IC_BULB, settings.tapWake ? "Tap wakes screen" : "Only buttons wake", "", flip(&Settings::tapWake, false));
+  sign(IC_WORLD, fmt("Time zone UTC%+d:%02d", settings.tzMin / 60, abs(settings.tzMin) % 60), "Tap for +30 min. The laptop app sets it too", [redo] { settings.tzMin += 30; if (settings.tzMin > 840) settings.tzMin = -720; redo(); });
+  sign(IC_CPU, std::string("Quester ") + ota::version(), "Update it from the laptop app", [] {});
+  sign(IC_POWER, "Power off", "", [] {
+    if (recorder::state() != recorder::State::Idle) return confirm("Hike running", "Finish your hike before switching off.", "Go to hike", showHike, showSettings);
+    settings.save();
+    board::powerOff();
+  }, kRed);
+  note("Map data from OpenStreetMap contributors via Protomaps. Elevation from Terrain Tiles (AWS Open Data).");
+  if (inside) { lv_obj_update_layout(body); lv_obj_scroll_to_y(body, y, LV_ANIM_OFF); }
+  inside = false;
+}
+
+// ---------- keyboard ----------
+void showKeyboard(const char* title, const std::string& init, bool secret, std::function<void(std::string)> ok, Fn back) {
+  static const char* lower[] = {"q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n", "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n", "ABC", "z", "x", "c", "v", "b", "n", "m", "Del", "\n", " ", "123", "Space", "Done", " ", ""};
+  static const char* upper[] = {"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n", "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n", "abc", "Z", "X", "C", "V", "B", "N", "M", "Del", "\n", " ", "123", "Space", "Done", " ", ""};
+  static const char* digit[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "_", "&", "-", "+", "(", ")", "\n", "#+=", "*", "\"", "'", ":", ";", "!", "?", "Del", "\n", " ", "abc", "Space", "Done", " ", ""};
+  static const char* extra[] = {"[", "]", "{", "}", "<", ">", "^", "%", "=", "~", "\n", "/", "\\", "|", "`", ",", ".", "-", "_", "+", "\n", "123", "*", "\"", "'", ":", ";", "!", "?", "Del", "\n", " ", "abc", "Space", "Done", " ", ""};
+  static lv_buttonmatrix_ctrl_t ctrl[33];
+  for (int i = 0; i < 33; i++) ctrl[i] = LV_BUTTONMATRIX_CTRL_WIDTH_1;
+  ctrl[28] = (lv_buttonmatrix_ctrl_t)(LV_BUTTONMATRIX_CTRL_HIDDEN | 2); ctrl[29] = (lv_buttonmatrix_ctrl_t)3; ctrl[30] = (lv_buttonmatrix_ctrl_t)6; ctrl[31] = (lv_buttonmatrix_ctrl_t)4;
+  ctrl[32] = (lv_buttonmatrix_ctrl_t)(LV_BUTTONMATRIX_CTRL_HIDDEN | 2);
+  struct K { std::string s; std::function<void(std::string)> ok; lv_obj_t* out; bool secret; };
+  lv_obj_t* s = blank();
+  lv_obj_t* tl = text(s, &font_m, kMuted, title);
+  lv_obj_set_width(tl, 220);
+  lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
+  lv_obj_set_height(tl, 30);
+  lv_obj_set_style_text_align(tl, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(tl, LV_ALIGN_TOP_MID, 0, 34);
+  lv_obj_t* f = plank(s, 58);
+  lv_obj_set_width(f, 340);
+  lv_obj_align(f, LV_ALIGN_TOP_MID, 0, 74);
+  auto* k = new K{init, std::move(ok), text(f, &font_m, kCream, ""), secret};
+  lv_obj_set_width(k->out, 310);
+  lv_obj_set_height(k->out, 30);
+  lv_label_set_long_mode(k->out, LV_LABEL_LONG_CLIP);
+  lv_obj_center(k->out);
+  lv_label_set_text(k->out, (init + "|").c_str());
+  lv_obj_t* m = lv_buttonmatrix_create(s);
+  lv_obj_set_size(m, 432, 248);
+  lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 144);
+  lv_buttonmatrix_set_map(m, lower);
+  lv_buttonmatrix_set_ctrl_map(m, ctrl);
+  lv_obj_set_style_bg_opa(m, 0, 0);
+  lv_obj_set_style_border_width(m, 0, 0);
+  lv_obj_set_style_pad_all(m, 2, 0);
+  lv_obj_set_style_pad_gap(m, 5, 0);
+  lv_obj_set_style_text_font(m, &font_m, LV_PART_ITEMS);
+  lv_obj_set_style_text_color(m, C(kCream), LV_PART_ITEMS);
+  lv_obj_set_style_bg_color(m, C(kWood), LV_PART_ITEMS);
+  lv_obj_set_style_bg_color(m, C(kBlaze), (lv_style_selector_t)((uint32_t)LV_PART_ITEMS | (uint32_t)LV_STATE_PRESSED));
+  lv_obj_set_style_shadow_width(m, 0, LV_PART_ITEMS);
+  lv_obj_set_style_radius(m, 9, LV_PART_ITEMS);
+  lv_obj_add_event_cb(m, [](lv_event_t* e) {
+    auto* k = (K*)lv_event_get_user_data(e);
+    auto* m = (lv_obj_t*)lv_event_get_target(e);
+    if (lv_event_get_code(e) == LV_EVENT_DELETE) { delete k; return; }
+    if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    const char* t = lv_buttonmatrix_get_button_text(m, lv_buttonmatrix_get_selected_button(m));
+    if (!t) return;
+    std::string b = t;
+    if (b == "Done") { auto f = k->ok; std::string v = k->s; f(v); return; }
+    if (b == "ABC") lv_buttonmatrix_set_map(m, upper);
+    else if (b == "abc") lv_buttonmatrix_set_map(m, lower);
+    else if (b == "123") lv_buttonmatrix_set_map(m, digit);
+    else if (b == "#+=") lv_buttonmatrix_set_map(m, extra);
+    else if (b == "Del") { if (!k->s.empty()) k->s.pop_back(); }
+    else if (k->s.size() < 63) k->s += b == "Space" ? " " : b;
+    std::string v = k->s.size() > 22 ? k->s.substr(k->s.size() - 22) : k->s;
+    lv_label_set_text(k->out, (v + "|").c_str());
+  }, LV_EVENT_ALL, k);
+  lv_obj_align(roundBtn(s, 56, IC_CHEVRON_LEFT, kWood, kCream, std::move(back)), LV_ALIGN_BOTTOM_MID, 0, -10);
+  load(s);
+}
+
+// ---------- LVGL glue and power ----------
+board::Touch touch;
+bool screenOn = true, swallow = false;
+uint32_t lastPower = 0;
+
+void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+  if (screenOn) board::flush(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), (uint16_t*)px);
+  lv_display_flush_ready(d);
+}
+// Edge swipes: up from the bottom opens the menu, down from the top turns the display off. The pointer is
+// held at its first position until the direction is clear, so the map does not pan and taps still work.
+enum class Edge { None, Bottom, Top };
+enum class Swipe { None, Menu, Off } swipe = Swipe::None;
+bool waitLift = false;  // after switching off, ignore the finger that did it
+struct { int16_t x0, y0, x1, y1; uint32_t at; bool on; } demo;  // USB console test
+
+bool pollTouch() {
+  if (demo.on) {
+    uint32_t t = millis() - demo.at;
+    touch.count = t < 250;
+    touch.x[0] = demo.x0 + (demo.x1 - demo.x0) * (int)std::min<uint32_t>(t, 200) / 200;
+    touch.y[0] = demo.y0 + (demo.y1 - demo.y0) * (int)std::min<uint32_t>(t, 200) / 200;
+    if (t > 400) demo.on = false;
+    return true;
+  }
+  return board::readTouch(touch);
+}
+void readCb(lv_indev_t* dev, lv_indev_data_t* d) {
+  static int16_t x = 233, y = 233, x0, y0;
+  static bool was = false;
+  static Edge edge = Edge::None;
+  static uint32_t bad = 0;
+  bool down = was;
+  if (pollTouch()) { bad = 0; down = touch.count > 0; }
+  else if (++bad >= 3) down = false;
+  if (touch.count) { x = touch.x[0]; y = touch.y[0]; }
+  constexpr int kZone = 80, kTravel = 90;
+  if (down && !was) { x0 = x; y0 = y; edge = swallow ? Edge::None : y >= board::kH - kZone ? Edge::Bottom : y < kZone ? Edge::Top : Edge::None; }
+  was = down;
+  if (edge != Edge::None) {
+    int along = edge == Edge::Bottom ? y0 - y : y - y0, across = abs(x - x0);
+    if (touch.count > 1 || (across > 30 && across > along) || along < -20) edge = Edge::None;
+    else if (along >= (down ? kTravel : kTravel / 2)) {
+      swipe = edge == Edge::Bottom ? Swipe::Menu : Swipe::Off;
+      edge = Edge::None;
+      swallow = true;
+      lv_indev_wait_release(dev);  // no click on whatever was under the finger
+    }
+  }
+  bool hold = edge != Edge::None;
+  d->point.x = hold ? x0 : x; d->point.y = hold ? y0 : y;
+  d->state = down && !swallow && screenOn ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+  if (!down) { swallow = false; edge = Edge::None; }
+}
+void sleepNow() {
+  double la, lo;
+  mapview::center(la, lo);
+  settings.lat = la; settings.lon = lo; settings.zoom = (uint8_t)mapview::zoom();
+  settings.save();
+  screenOn = false;
+  waitLift = true;
+  board::setPanelOn(false);
+  if (net::state() == net::State::Off) setCpuFrequencyMhz(80);
+}
+}  // namespace
+
+void wake() {
+  if (!screenOn) {
+    setCpuFrequencyMhz(240);
+    board::setPanelOn(true);
+    board::setBrightness(settings.brightness);
+    screenOn = true;
+    swallow = true;
+    lv_obj_invalidate(lv_screen_active());
+  }
+  lv_display_trigger_activity(nullptr);
+}
+
+bool begin() {
+  lv_init();
+  lv_tick_set_cb([]() -> uint32_t { return millis(); });
+  lv_display_t* d = lv_display_create(board::kW, board::kH);
+  constexpr size_t kBuf = board::kW * 32 * 2;
+  void* b = heap_caps_aligned_alloc(32, kBuf, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!b) return false;
+  lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
+  lv_display_set_buffers(d, b, nullptr, kBuf, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(d, flushCb);
+  lv_display_add_event_cb(d, [](lv_event_t* e) {
+    auto* a = (lv_area_t*)lv_event_get_param(e);  // the panel only accepts even-aligned windows
+    a->x1 &= ~1; a->y1 &= ~1; a->x2 |= 1; a->y2 |= 1;
+  }, LV_EVENT_INVALIDATE_AREA, nullptr);
+  lv_indev_t* i = lv_indev_create();
+  lv_indev_set_type(i, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(i, readCb);
+  lv_indev_set_user_data(i, &touch);
+  loadTheme();
+  power = board::readPower();
+  theme::setPower(power.percent, power.charging, power.usb);
+  if (!mapview::begin()) return false;
+  pick.where = storage::sdReady() ? storage::Where::Sd : storage::Where::Internal;
+  buildMap();
+  showMap();
+  lv_refr_now(d);
+  board::setBrightness(settings.brightness);
+  return true;
+}
+
+void loop() {
+  static uint32_t lastTick = 0, lastKeys = 0;
+  static bool pw = false, bt = false;
+  uint32_t now = millis();
+  if (now - lastKeys > 60) {
+    lastKeys = now;
+    bool p = board::powerKey(), b = board::bootKey();
+    if (p && !pw) { if (screenOn) sleepNow(); else wake(); }
+    if (b && !bt) { if (!screenOn) wake(); else showMap(); }
+    pw = p; bt = b;
+    if (!screenOn && settings.tapWake && pollTouch()) { if (!touch.count) waitLift = false; else if (!waitLift) wake(); }
+  }
+  if (now - lastPower > 5000) { lastPower = now; power = board::readPower(); theme::setPower(power.percent, power.charging, power.usb); }
+  int lay = layersWanted.exchange(-1);
+  if (lay >= 0) {
+    settings.hide = (uint16_t)lay;
+    settings.contours = lay >> 16 & 1;
+    settings.relief = lay >> 17 & 1;
+    settings.save();
+    mapview::reloadStyle();
+  }
+  int want = themeWanted.exchange(-1);
+  if (want >= 0 && want < theme::Count && want != settings.theme) {
+    settings.theme = (uint8_t)want;
+    settings.save();
+    loadTheme();
+    mapview::reloadStyle();
+    lv_obj_t* old = mapScr;
+    lv_obj_t* active = lv_screen_active();
+    buildMap();
+    showMap();  // also drops the page that was open
+    if (old != active) lv_obj_delete(old);
+  }
+  if (!screenOn) { delay(30); return; }
+  static lv_obj_t *busy = nullptr, *busyText = nullptr;
+  int rx = ota::percent() >= 0 ? ota::percent() : console::receiving();
+  if (rx >= 0) {
+    if (!busy) {
+      busy = box(lv_layer_top());
+      lv_obj_set_size(busy, 270, 84);
+      lv_obj_center(busy);
+      lv_obj_set_style_radius(busy, 18, 0);
+      lv_obj_set_style_bg_color(busy, C(kWood), 0);
+      lv_obj_set_style_bg_opa(busy, 255, 0);
+      lv_obj_set_style_border_color(busy, C(kEdge), 0);
+      lv_obj_set_style_border_width(busy, 2, 0);
+      busyText = text(busy, &font_m, kCream, "");
+      lv_obj_center(busyText);
+    }
+    static int shown = -1;
+    if (rx != shown) { shown = rx; lv_label_set_text(busyText, (ota::percent() >= 0 ? fmt("Updating %d%%", rx) : fmt("Receiving %d%%", rx)).c_str()); }
+    lv_display_trigger_activity(nullptr);
+  } else if (busy) { lv_obj_delete(busy); busy = busyText = nullptr; }
+  if (now - lastTick > 300) { lastTick = now; if (pageTick) { Fn f = pageTick; f(); } }
+  mapview::tick();
+  uint32_t wait = lv_timer_handler();
+  if (swipe != Swipe::None) {
+    Swipe s = swipe;
+    swipe = Swipe::None;
+    if (s == Swipe::Off) { sleepNow(); return; }
+    settings.save();
+    showMenu();
+  }
+  if (settings.sleepSec && lv_display_get_inactive_time(nullptr) > settings.sleepSec * 1000u && !download::busy()) sleepNow();
+  if (rx < 0)   delay(std::min<uint32_t>(std::max<uint32_t>(wait, 1), 8));
+}
+
+void setTheme(int id) { themeWanted = id; }
+void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
+void testSwipe(int x0, int y0, int x1, int y1) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), true}; }
+bool awake() { return screenOn; }
+
+void go(const std::string& p) {
+  wake();
+  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
+  else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
+  else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();
+  else if (p == "parks") { startSearch(true, ""); showPlaces(true); }
+}
+}  // namespace ui
