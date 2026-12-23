@@ -11,8 +11,9 @@ void paint(int id, uint16_t* px, int n);                 // page background, n x
 lv_obj_t* battery(lv_obj_t* parent);                     // 74 x 28, drawn in the current theme's style
 void setPower(int percent, bool charging, bool usb);
 void testBattery(int percent);                            // USB console only; -1 returns to the real reading
-lv_obj_t* compassRing(lv_obj_t* parent);                 // full-screen overlay
-// Heading pointer on the compass ring: degrees clockwise from true north, faint while the sensor is unsure.
+void compassRing(lv_obj_t* parent);                      // full-screen overlay, for every theme
+void compassPointer(lv_obj_t* parent);                   // the arrow on the ring, or at the screen's edge without it; goes on top of the buttons
+// Heading shown by the pointer: degrees clockwise from true north, faint while the sensor is unsure.
 void setHeading(bool sure, bool known, float degrees);
 constexpr int kRing = 38;                                // ring width in pixels
 }

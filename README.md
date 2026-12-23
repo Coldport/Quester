@@ -33,7 +33,7 @@ The firmware file can also be written at address 0 with esptool. That way erases
 - Routes planned in the app can be sent to the device with a map of everything along the way. Open one under Trails and press Follow.
 - Transit needs line data: tick it when you make a map, or press the bus button beside a map in the app. The app asks the public OpenStreetMap service (Overpass) for a rounded area, never for your start or target.
 - **Power saving**: swipe down from the top and hold in the middle until the message changes. Do the same to end it. Swiping down and letting go still just turns the screen off.
-- **Compass** (optional): connect a BNO055 board such as Adafruit 2472 to the I2C pins (SDA, SCL, 3V3, GND). It is found at the next start. Then open Settings, Compass, Calibrate. Do it outdoors, away from metal.
+- **Compass** (optional): connect a BNO055 board such as Adafruit 2472 to the I2C pins (SDA, SCL, 3V3, GND). It is found at the next start. Then open Settings, Compass, Calibrate. Do it outdoors, away from metal. An arrow on the rim then shows which way the device points. The rim can be switched off in Settings, for every theme.
 - Five themes, each with its own map drawing: Trail sign, Compass, Street racer, Vice coast, Fantasy map. The app's Look tab picks the theme and what the map shows.
 - The SOS screen shows your position, and can flash the screen and sound SOS. **It cannot call for help.**
 - Voice notes record and play back on the device.
@@ -62,5 +62,4 @@ The version is in `firmware/quester/src/core/version.h`.
 
 ## Themes
 
-Add an entry to `firmware/quester/src/app/theme.cpp`. The board has no magnetometer, so the compass ring is fixed with north up.
-After fitting a compass module, call `theme::setHeading()` with its reading to show the ring's pointer.
+Add an entry to `firmware/quester/src/app/theme.cpp`. The compass ring and its arrow use the theme's colours. North is always up.

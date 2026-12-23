@@ -22,7 +22,6 @@ void clearRoute();
 void showPath(const std::vector<geo::LatLon>& p, bool straight, bool fit);  // the way to a chosen place; straight draws it broken
 void clearPath();
 std::string route();
-void setHeading(bool known, float degrees);  // from the compass; turns the position arrow
 float metersPerPx();
 struct Perf { uint32_t tiles, lastMs, avgMs; };
 Perf perf();

@@ -220,7 +220,7 @@ void loadTheme() {
 
 // ---------- map ----------
 void buildMap() {
-  const bool ring = settings.theme == theme::Compass;
+  const bool ring = settings.rim;
   const int in = ring ? theme::kRing - 4 : 0;  // controls sit inside the compass ring
   mapScr = lv_obj_create(nullptr);
   lv_obj_remove_flag(mapScr, LV_OBJ_FLAG_SCROLLABLE);
@@ -295,13 +295,14 @@ void buildMap() {
   lv_obj_align(hudGuideSub, LV_ALIGN_TOP_LEFT, 58, 32);
   lv_obj_add_flag(hudGuide, LV_OBJ_FLAG_HIDDEN);
   click(hudGuide, showGuide);
+  theme::compassPointer(mapScr);
 }
 void updateMap() {
   Fix f = gps::last();
   lv_label_set_text(hudTime, clockText().c_str());
   lv_obj_set_style_text_color(hudGps, C(f.valid ? (f.hdop < 3 ? 0x8FD16A : kBlaze) : kRed), 0);
   lv_obj_invalidate(hudBat);
-  const int in = settings.theme == theme::Compass ? theme::kRing - 4 : 0;
+  const int in = settings.rim ? theme::kRing - 4 : 0;
   lv_obj_set_style_bg_color(hudFollow, C(mapview::follow() ? kMoss : kWood), 0);
   lv_obj_t* l = lv_obj_get_child(hudRec, 0);
   auto st = recorder::state();
@@ -333,6 +334,14 @@ void updateMap() {
   }
 }
 void showMap() { pageTick = updateMap; load(mapScr); mapview::setZoom(mapview::zoom()); updateMap(); }
+
+void rebuildMap() {  // after a change of its layout
+  lv_obj_t* old = mapScr;
+  const bool open = old == lv_screen_active();
+  buildMap();
+  if (open) showMap();
+  if (old != lv_screen_active()) lv_obj_delete(old);
+}
 
 // ---------- menu: seven stops around a compass ring ----------
 void showMenu() {
@@ -1060,6 +1069,7 @@ void showSettings() {
   lv_obj_add_event_cb(sl, [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(bright()); }, LV_EVENT_VALUE_CHANGED, nullptr);
   auto flip = [redo](bool Settings::*m, bool map) { return [=] { settings.*m = !(settings.*m); if (map) mapview::reloadStyle(); redo(); }; };
   sign(IC_COMPASS, std::string("Theme: ") + theme::palette(settings.theme).name, "Tap to change", [] { settings.save(); setTheme((settings.theme + 1) % theme::Count); });
+  sign(IC_COMPASS, settings.rim ? "Compass rim on" : "Compass rim off", "Around the map, in every theme", [redo] { settings.rim = !settings.rim; rebuildMap(); redo(); });
   if (theme::mapStyle(settings.theme) == 0) sign(settings.night ? IC_MOON : IC_SUN, settings.night ? "Night map" : "Day map", "Night saves battery", flip(&Settings::night, true));
   sign(IC_RULER_2, settings.imperial ? "Miles and feet" : "Kilometres and metres", "", flip(&Settings::imperial, true));
   sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
@@ -1351,7 +1361,6 @@ void loop() {
     auto s = compass::state();
     float d = s.valid ? trueHeading(s) : 0;
     theme::setHeading(s.mag >= 2, s.valid && s.mag >= 1, d);
-    mapview::setHeading(s.valid && s.mag >= 2, d);
   }
   static lv_obj_t *busy = nullptr, *busyText = nullptr;
   int rx = ota::percent() >= 0 ? ota::percent() : console::receiving();
@@ -1407,6 +1416,7 @@ void loop() {
 }
 
 void setTheme(int id) { themeWanted = id; }
+void setRim(bool on) { if (settings.rim != on) { settings.rim = on; settings.save(); rebuildMap(); } }
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
 void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
 bool awake() { return screenOn; }
