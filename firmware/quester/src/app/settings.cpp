@@ -1,0 +1,44 @@
+#include "settings.h"
+#include <Preferences.h>
+#include <esp_random.h>
+Settings settings;
+void Settings::load() {
+  Preferences p;
+  p.begin("quester", false);
+  brightness = p.getUChar("bright", brightness);
+  sleepSec = p.getUShort("sleep", sleepSec);
+  uint8_t f = p.getUChar("flags", 0b011100);
+  imperial = f & 1; night = f & 2; contours = f & 4; relief = f & 8; tapWake = f & 16; wifiOn = f & 32;
+  tzMin = p.getShort("tz", 0);
+  lat = p.getDouble("lat", lat); lon = p.getDouble("lon", lon);
+  zoom = p.getUChar("zoom", zoom);
+  theme = p.getUChar("theme", 0);
+  hide = p.getUShort("hide", 0);
+  pin = p.getUInt("pin", 0);
+  networks.clear();
+  for (int i = 0; i < 6; i++) {
+    String s = p.getString(("s" + String(i)).c_str(), "");
+    if (s.length()) networks.push_back({s.c_str(), p.getString(("p" + String(i)).c_str(), "").c_str()});
+  }
+  p.end();
+  if (pin < 100000) { pin = 100000 + esp_random() % 900000; save(); }
+}
+void Settings::save() {
+  Preferences p;
+  p.begin("quester", false);
+  p.putUChar("bright", brightness);
+  p.putUShort("sleep", sleepSec);
+  p.putUChar("flags", imperial | night << 1 | contours << 2 | relief << 3 | tapWake << 4 | wifiOn << 5);
+  p.putShort("tz", tzMin);
+  p.putDouble("lat", lat); p.putDouble("lon", lon);
+  p.putUChar("zoom", zoom);
+  p.putUChar("theme", theme);
+  p.putUShort("hide", hide);
+  p.putUInt("pin", pin);
+  for (int i = 0; i < 6; i++) {
+    bool have = i < (int)networks.size();
+    p.putString(("s" + String(i)).c_str(), have ? networks[i].first.c_str() : "");
+    p.putString(("p" + String(i)).c_str(), have ? networks[i].second.c_str() : "");
+  }
+  p.end();
+}

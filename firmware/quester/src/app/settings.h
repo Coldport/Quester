@@ -1,0 +1,21 @@
+// User preferences, persisted in NVS.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+struct Settings {
+  uint8_t brightness = 200;
+  uint16_t sleepSec = 60;     // 0 = never
+  bool imperial = false, night = false, contours = true, relief = true, tapWake = true, wifiOn = false;
+  int16_t tzMin = 0;
+  double lat = 46.5810, lon = 7.9080;  // last map centre
+  uint8_t zoom = 14;
+  uint8_t theme = 0;          // theme::Id
+  uint16_t hide = 0;          // Show bits in core/render.h that are off
+  uint32_t pin = 0;           // access code for the laptop app
+  std::vector<std::pair<std::string, std::string>> networks;
+  void load();
+  void save();
+};
+extern Settings settings;

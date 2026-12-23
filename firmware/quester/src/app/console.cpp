@@ -1,0 +1,188 @@
+#include "console.h"
+#include <esp_rom_crc.h>
+#include <esp_task_wdt.h>
+#include <unistd.h>
+#include <vector>
+#include "api.h"
+#include <Arduino.h>
+#include <esp_heap_caps.h>
+#include <lvgl.h>
+#include "../hal/audio.h"
+#include "../hal/board.h"
+#include "../hal/gps.h"
+#include "../hal/storage.h"
+#include "download.h"
+#include "maps.h"
+#include "mapview.h"
+#include "net.h"
+#include "ota.h"
+#include "recorder.h"
+#include "settings.h"
+#include "theme.h"
+#include "ui.h"
+
+namespace console {
+// Incoming file: 8 KB blocks, each followed by its CRC32 and answered with ACK or NAK.
+struct Rx { FILE* f = nullptr; std::string part, final; uint32_t left = 0, size = 0, at = 0; size_t have = 0; std::vector<uint8_t> b; bool on = false, fw = false; } static rx;
+static constexpr size_t kBlock = 8192;
+static void go(uint32_t size, bool fw) {
+  rx.left = rx.size = size; rx.have = 0; rx.at = millis(); rx.b.resize(kBlock + 4); rx.fw = fw; rx.on = true;
+  Serial.println("GO");
+}
+static void put(char* a) {
+  unsigned size = 0; int sd = 0, n = 0;
+  sscanf(a, "%u %d %n", &size, &sd, &n);
+  std::string e = n ? api::incoming(a + n, size, sd, rx.part, rx.final) : "Bad request";
+  if (e.empty() && !(rx.f = fopen(rx.part.c_str(), "wb"))) e = "Cannot write to storage";
+  if (!e.empty()) { Serial.printf("ERR %s\n", e.c_str()); return; }
+  go(size, false);
+}
+static void update(uint32_t size) {
+  std::string e = ota::begin(size);
+  if (!e.empty()) { Serial.printf("ERR %s\n", e.c_str()); return; }
+  go(size, true);
+}
+static void drop(const char* why) {
+  if (rx.fw) ota::cancel(); else { fclose(rx.f); unlink(rx.part.c_str()); }
+  rx.f = nullptr; rx.on = false;
+  Serial.printf("ERR %s\n", why);
+}
+static void receive() {
+  size_t want = std::min<size_t>(rx.left, kBlock) + 4;
+  // Stay with the transfer until the block is complete; the screen gets its turn between blocks.
+  for (uint32_t t = millis(); rx.have < want && millis() - t < 50;) {
+    int k = Serial.available();
+    if (k > 0) { rx.have += Serial.read(&rx.b[rx.have], std::min<size_t>(k, want - rx.have)); rx.at = millis(); }
+    else delayMicroseconds(100);
+  }
+  if (rx.have < want && millis() - rx.at > 6000) return drop("Transfer timed out");
+  if (rx.have < want) return;
+  uint32_t crc;
+  size_t n = want - 4;
+  memcpy(&crc, &rx.b[n], 4);
+  rx.have = 0;
+  if (crc != esp_rom_crc32_le(0, rx.b.data(), n)) { Serial.println("NAK"); return; }
+  if (rx.fw) { std::string e = ota::write(rx.b.data(), n); if (!e.empty()) return drop(e.c_str()); }
+  else if (!storage::writeAll(fileno(rx.f), rx.b.data(), n)) return drop("Storage write failed");
+  rx.left -= n;
+  if (rx.left) { Serial.println("ACK"); return; }
+  rx.on = false;
+  if (rx.fw) { std::string e = ota::finish(); Serial.println(e.empty() ? "OK" : ("ERR " + e).c_str()); return; }
+  bool ok = !fclose(rx.f);
+  rx.f = nullptr;
+  Serial.println(ok && api::commit(rx.part, rx.final) ? "OK" : "ERR Could not save the file");
+}
+static bool sendAll(const uint8_t* p, size_t n) {  // false once the laptop stops reading
+  uint32_t t = millis();
+  while (n && millis() - t < 2000) { size_t k = Serial.write(p, n); p += k; n -= k; if (k) t = millis(); else delay(1); }
+  esp_task_wdt_reset();
+  return !n;
+}
+static void get(const char* path) {
+  FILE* f = api::known(path, true) ? fopen(path, "rb") : nullptr;
+  if (!f) { Serial.println("ERR No such trail"); return; }
+  fseek(f, 0, SEEK_END); long n = ftell(f); rewind(f);
+  Serial.printf("FILE %ld\n", n);
+  std::vector<uint8_t> b(4096);
+  uint32_t crc = 0; size_t k;
+  while ((k = fread(b.data(), 1, b.size(), f)) > 0) { crc = esp_rom_crc32_le(crc, b.data(), k); if (!sendAll(b.data(), k)) { fclose(f); return; } }
+  fclose(f);
+  Serial.printf("\nCRC %08lx\n", (unsigned long)crc);
+}
+static void shot() {
+  ui::wake();
+  lv_draw_buf_t* b = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
+  if (!b) { Serial.println("ERR snapshot"); return; }
+  Serial.printf("SHOT %u %u\n", (unsigned)b->header.w, (unsigned)b->header.h);
+  for (uint32_t y = 0; y < b->header.h; y++) {
+    const uint8_t* p = b->data + y * b->header.stride;
+    if (!sendAll(p, b->header.w * 2)) break;
+  }
+  lv_draw_buf_destroy(b);
+  Serial.println("\nEND");
+}
+static void run(char* l) {
+  char c[16] = {}, a[240] = {};
+  double x = 0, y = 0;
+  sscanf(l, "%15s %239[^\n]", c, a);
+  sscanf(a, "%lf %lf", &x, &y);
+  if (!strcmp(c, "shot")) return shot();
+  if (!strcmp(c, "put")) return put(a);
+  if (!strcmp(c, "update")) return update(strtoul(a, nullptr, 10));
+  if (!strcmp(c, "get")) { get(a); Serial.println("OK"); return; }
+  if (!strcmp(c, "info")) Serial.println(api::status().c_str());
+  else if (!strcmp(c, "files")) Serial.println(api::files().c_str());
+  else if (!strcmp(c, "networks")) Serial.println(api::networks().c_str());
+  else if (!strcmp(c, "rm")) { if (!api::removeFile(a)) { Serial.println("ERR Could not delete that file"); return; } }
+  else if (!strcmp(c, "clock")) { long t = 0; int z = 0; sscanf(a, "%ld %d", &t, &z); api::setClock(t, z); }
+  else
+  if (!strcmp(c, "page")) ui::go(a);
+  else if (!strcmp(c, "center")) { mapview::setFollow(false); mapview::setCenter(x, y); }
+  else if (!strcmp(c, "swipe")) { int p[4] = {}; sscanf(a, "%d %d %d %d", p, p + 1, p + 2, p + 3); ui::testSwipe(p[0], p[1], p[2], p[3]); }
+  else if (!strcmp(c, "audio")) {
+    if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav"); else if (!strcmp(a, "stop")) audio::stop();
+    Serial.printf("audio state=%d s=%lu level=%d %s\n", (int)audio::state(), (unsigned long)audio::seconds(), audio::level(), audio::error());
+    char d[300]; audio::dump(d, sizeof d); Serial.println(d);
+  }
+  else if (!strcmp(c, "code")) Serial.printf("code %lu\n", (unsigned long)settings.pin);  // the cable is trusted; the same code is on the Laptop link page
+  else if (!strcmp(c, "gpsprobe")) gps::probe();
+  else if (!strcmp(c, "zoom")) mapview::setZoom((int)x);
+  else if (!strcmp(c, "follow")) mapview::setFollow(true);
+  else if (!strcmp(c, "sim")) { float al = 0, sp = 0, co = 0; sscanf(a, "%*f %*f %f %f %f", &al, &sp, &co); gps::simulate(x, y, al, sp, co); }
+  else if (!strcmp(c, "rec")) { if (!strcmp(a, "start")) Serial.println(recorder::start() ? "started" : "refused"); else Serial.println(recorder::finish().c_str()); }
+  else if (!strcmp(c, "wifi")) { char* t = strchr(a, '\t'); if (t) *t++ = 0; net::connect(a, t ? t : ""); }
+  else if (!strcmp(c, "battery")) theme::testBattery((int)x);
+  else if (!strcmp(c, "layers")) { int h = 0, k = 1, r = 1; sscanf(a, "%d %d %d", &h, &k, &r); ui::setLayers(h, k, r); }
+  else if (!strcmp(c, "speed")) {  // raw SD card speed
+    std::string p = "/sd/speed.tmp";
+    std::vector<uint8_t> v(65536, 0x5A);
+    FILE* f = fopen(p.c_str(), "wb");
+    uint32_t t = millis();
+    bool ok = f;
+    for (int i = 0; ok && i < 16; i++) ok = storage::writeAll(fileno(f), v.data(), v.size());
+    if (f) fclose(f);
+    uint32_t w = millis() - t;
+    t = millis();
+    f = fopen(p.c_str(), "rb");
+    for (int i = 0; ok && i < 16; i++) ok = storage::readAt(fileno(f), i * 65536ull, v.data(), v.size());
+    if (f) fclose(f);
+    Serial.printf("speed ok=%d write=%lu KB/s read=%lu KB/s\n", ok, 1024000ul / std::max<uint32_t>(w, 1), 1024000ul / std::max<uint32_t>(millis() - t, 1));
+    unlink(p.c_str());
+  }
+  else if (!strcmp(c, "theme")) ui::setTheme((int)x);
+  else if (!strcmp(c, "night")) { settings.night = x > 0; mapview::reloadStyle(); }
+  else if (!strcmp(c, "plan")) {
+    float r = 5; int z = 14, sd = 0; char n[30] = "Test";
+    sscanf(a, "%*f %*f %f %d %d %29s", &r, &z, &sd, n);
+    download::Request q; q.name = n; q.area = download::around(x, y, r); q.maxZoom = z; q.where = sd ? storage::Where::Sd : storage::Where::Internal;
+    Serial.println(download::plan(q) ? "planning" : "busy");
+  } else if (!strcmp(c, "start")) Serial.println(download::start() ? "started" : "not ready");
+  else if (!strcmp(c, "clear")) { download::reset(); mapview::reloadStyle(); }
+  else if (!strcmp(c, "scan")) net::scan();
+  else if (!strcmp(c, "stat")) {
+    auto f = gps::last(); auto h = gps::health(); auto p = download::progress(); auto m = mapview::perf(); auto w = board::readPower();
+    { auto h = gps::health(); Serial.printf("gpsbus len=%lu wakes=%lu/%lu resets=%lu wait=%lu fail ask=%lu len=%lu req=%lu read=%lu\n", (unsigned long)h.lastLen, (unsigned long)h.wakesOk, (unsigned long)h.wakes, (unsigned long)h.resets, (unsigned long)h.maxWait, (unsigned long)h.stage[0], (unsigned long)h.stage[1], (unsigned long)h.stage[2], (unsigned long)h.stage[3]); }
+    Serial.printf("up=%lus heap=%u min=%u largest=%u psram=%u\n", millis() / 1000, heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                  heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    Serial.printf("gps valid=%d mode=%d used=%d view=%d %.6f,%.6f alt=%.1f hdop=%.1f utc=%lu sent=%lu bad=%lu bytes=%lu i2cerr=%lu age=%lums\n", f.valid, f.mode, f.used, f.inView, f.lat, f.lon, f.alt,
+                  f.hdop, f.utc, h.sentences, h.badChecksums, h.bytes, h.i2cErrors, h.ageMs);
+    Serial.printf("sd=%d unreadable=%d sdfree=%llu/%llu int=%llu/%llu maps=%u\n", storage::sdReady(), storage::sdPresentUnreadable(), storage::freeBytes(storage::Where::Sd), storage::total(storage::Where::Sd),
+                  storage::freeBytes(storage::Where::Internal), storage::total(storage::Where::Internal), (unsigned)maps.list().size());
+    Serial.printf("wifi=%d ip=%s saved=%u aps=%u time=%lu\n", (int)net::state(), net::ip().c_str(), (unsigned)settings.networks.size(), (unsigned)net::results().size(), (uint32_t)time(nullptr));
+    Serial.printf("job phase=%d %llu/%llu %.0fKB/s tiles=%lu err=%s\n", (int)p.phase, p.done, p.total, p.kbps, p.tiles, p.error.c_str());
+    Serial.printf("tiles=%lu last=%lums avg=%lums zoom=%d battery=%d usb=%d chg=%d screen=%d\n", m.tiles, m.lastMs, m.avgMs, mapview::zoom(), w.percent, w.usb, w.charging, ui::awake());
+  } else { Serial.println("ERR unknown"); return; }
+  Serial.println("OK");
+}
+int receiving() { return rx.on ? (int)(100 - (uint64_t)rx.left * 100 / std::max<uint32_t>(rx.size, 1)) : -1; }
+void loop() {
+  static char b[256];
+  if (rx.on) return receive();
+  static int n = 0;
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\n' || c == '\r') { b[n] = 0; if (n) run(b); n = 0; if (rx.on) return; }
+    else if (n < (int)sizeof b - 1) b[n++] = c;
+  }
+}
+}  // namespace console
