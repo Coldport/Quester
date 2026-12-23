@@ -55,7 +55,7 @@ double drawnX = -1, drawnY = -1;
 // The map can turn so that the way the device points is up. The tiles are then turned into one picture; lines, names and symbols are
 // drawn on top of it at their turned places, so that names stay upright.
 float rot = 0, rotS = 0, rotC = 1, labelRot = 0;  // degrees clockwise from north that point up
-bool turned = false;
+bool turned = false, rough = false;  // rough: drawn quickly in the middle of a turn, to be redone once it is over
 uint32_t turnedAt = 0, composeMs = 0;
 uint16_t* canvas = nullptr;
 lv_image_dsc_t canvasImg{};
@@ -177,7 +177,7 @@ int clearRadius() { return settings.rim ? 233 - settings.rimWidth : 233; }
 // One turned picture, worked out by both processor cores: each takes the next few rows until none are left.
 constexpr int kCells = 8;  // quarters of tiles: the view is at most three tiles wide, and the rest stays empty
 struct Cell { const uint16_t* px; int16_t x, y; int8_t zoom; };
-struct Turn { Cell cell[kCells * kCells]; float ux, vy, s, c; uint16_t empty; int inner; uint32_t ink, edge; std::atomic<int> row; } job;  // inner: radius of the map inside the rim
+struct Turn { Cell cell[kCells * kCells]; float ux, vy, s, c; uint16_t empty; int inner; bool quick; uint32_t ink, edge; std::atomic<int> row; } job;  // inner: radius of the map inside the rim
 TaskHandle_t helper = nullptr, asker = nullptr;
 uint32_t composed = 0;
 void IRAM_ATTR composeRows() {
@@ -186,6 +186,7 @@ void IRAM_ATTR composeRows() {
   const float ux = job.ux, vy = job.vy, rotS = job.s, rotC = job.c;
   const uint16_t empty = job.empty;
   const Cell* cell = job.cell;
+  const bool quick = job.quick;
   constexpr int G = kCells;
   for (int from; (from = job.row.fetch_add(16)) < 466;) for (int Y = from; Y < std::min(from + 16, 466); Y++) {
     const float h = (float)(Y - kHalf);
@@ -204,6 +205,7 @@ void IRAM_ATTR composeRows() {
       }
       const uint32_t lx = c.x + (ui & 127), ly = c.y + (vi & 127), fx = (uint32_t)u >> 11 & 31, fy = (uint32_t)v >> 11 & 31;
       const uint16_t* p = c.px + ly * 256 + lx;
+      if (quick) { *out = *p; continue; }
       const int right = lx < 255, down = ly < 255 ? 256 : 0;
       auto wide = [](uint32_t k) { return (k | k << 16) & M; };
       const uint32_t top = (wide(p[0]) * (32 - fx) + wide(p[right]) * fx) >> 5 & M, low = (wide(p[down]) * (32 - fx) + wide(p[down + right]) * fx) >> 5 & M;
@@ -229,6 +231,16 @@ void IRAM_ATTR composeRows() {
 void compose() {
   const uint32_t t0 = millis();
   std::lock_guard<std::mutex> g(mx);
+  const bool quick = t0 - turnedAt < 350;
+  struct Made { double x, y; float rot; int z; uint32_t gen, tiles; bool quick; lv_obj_t* on; };
+  static Made made{};
+  const Made now{cx, cy, rot, z, gen, pf.tiles, quick, obj};
+  if (made.on && now.x == made.x && now.y == made.y && now.rot == made.rot && now.z == made.z && now.gen == made.gen && now.tiles == made.tiles && now.quick == made.quick && now.on == made.on) {
+    for (int i = 0; i < nSlots; i++) if (slots[i].state == Ready && slots[i].used + 1 == frame) slots[i].used = frame;  // still in use
+    return;
+  }
+  made = now;
+  job.quick = rough = quick;
   const double mx0 = cx * scalePx(), my0 = cy * scalePx();
   const int x0 = (int)std::floor((mx0 - kHalf) / 256), y0 = (int)std::floor((my0 - kHalf) / 256);
   constexpr int G = kCells;
@@ -303,6 +315,15 @@ void drawText(lv_layer_t* layer, const char* t, const lv_font_t* f, uint32_t col
   d.line_space = -3;
   lv_area_t a{x, y, x + w - 1, y + h - 1};
   static const int8_t o[5][2] = {{-2, 0}, {2, 0}, {0, -2}, {0, 2}, {0, 0}};
+  static const int8_t light[3][2] = {{-1, -1}, {2, 1}, {0, 0}};  // enough while everything moves
+  if (rough && turning()) {
+    for (auto& q : light) {
+      d.color = lv_color_hex(&q == &light[2] ? color : halo);
+      lv_area_t b{a.x1 + q[0], a.y1 + q[1], a.x2 + q[0], a.y2 + q[1]};
+      lv_draw_label(layer, &d, &b);
+    }
+    return;
+  }
   for (auto& q : o) {
     d.color = lv_color_hex(&q == &o[4] ? color : halo);
     lv_area_t b{a.x1 + q[0], a.y1 + q[1], a.x2 + q[0], a.y2 + q[1]};
@@ -507,6 +528,7 @@ void setTurn(float d) {
   turned = true; turnedAt = millis();
 }
 float turn() { return turning() ? rot : 0; }
+bool swinging() { return turning() && rough; }
 
 void tick() {
   if (!obj || lv_obj_get_screen(obj) != lv_screen_active()) return;
@@ -519,7 +541,7 @@ void tick() {
   if (millis() - lastFix > 1000) { lastFix = millis(); dirty = true; }
   if (recorder::version() != liveVer) { liveVer = recorder::version(); recorder::copyLine(live); dirty = true; }
   if (changed) { changed = false; dirty = relabel = true; }
-  if (turning() && labelRot != rot && (std::fabs(remainderf(rot - labelRot, 360)) > 15 || millis() - turnedAt > 400)) relabel = turned = true;  // names that now overlap make room
+  if (turning() && ((labelRot != rot && std::fabs(remainderf(rot - labelRot, 360)) > 15) || ((rough || labelRot != rot) && millis() - turnedAt > 400))) relabel = turned = true;  // names that now overlap make room
   if (!dirty && !turned) return;
   const bool moved = dirty;
   dirty = turned = false;

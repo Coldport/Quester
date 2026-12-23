@@ -24,6 +24,7 @@ void clearPath();
 std::string route();
 void setTurn(float degrees);        // the bearing that is up; 0 keeps north up
 float turn();
+bool swinging();                    // in the middle of a turn: leave out what is slow to draw
 float metersPerPx();
 struct Perf { uint32_t tiles, lastMs, avgMs, turnMs, turns; };
 Perf perf();

@@ -197,7 +197,7 @@ static void run(char* l) {
   }
   else if (!strcmp(c, "theme")) ui::setTheme((int)x);
   else if (!strcmp(c, "rim")) ui::setRim(x > 0, (int)y);
-  else if (!strcmp(c, "turn")) { if (*a) settings.turnMap = x > 0; Serial.printf("turn on=%d up=%.0f compose=%lums turns=%lu\n", settings.turnMap, mapview::turn(), (unsigned long)mapview::perf().turnMs, (unsigned long)mapview::perf().turns); }
+  else if (!strcmp(c, "turn")) { if (*a) settings.turnMap = x > 0; uint32_t rm, sm; ui::refresh(rm, sm); Serial.printf("refresh=%lums send=%lums turn on=%d up=%.0f compose=%lums turns=%lu\n", (unsigned long)rm, (unsigned long)sm, settings.turnMap, mapview::turn(), (unsigned long)mapview::perf().turnMs, (unsigned long)mapview::perf().turns); }
   else if (!strcmp(c, "night")) { settings.night = x > 0; mapview::reloadStyle(); }
   else if (!strcmp(c, "plan")) {
     float r = 5; int z = 14, sd = 0; char n[30] = "Test";

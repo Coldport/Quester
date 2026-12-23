@@ -1216,8 +1216,11 @@ board::Touch touch;
 bool screenOn = true, swallow = false;
 uint32_t lastPower = 0;
 
+uint32_t refrAt = 0, refrMs = 0, sendUs = 0, sentUs = 0;  // how long the last refresh took, and how much of it was sending
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+  const uint32_t t = micros();
   if (screenOn) board::flush(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), (uint16_t*)px);
+  sendUs += micros() - t;
   lv_display_flush_ready(d);
 }
 // Edge swipes: up from the bottom opens the menu, down from the top turns the display off when
@@ -1347,6 +1350,8 @@ bool begin() {
   lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
   lv_display_set_buffers(d, b, nullptr, kBuf, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(d, flushCb);
+  lv_display_add_event_cb(d, [](lv_event_t*) { refrAt = millis(); sendUs = 0; }, LV_EVENT_REFR_START, nullptr);
+  lv_display_add_event_cb(d, [](lv_event_t*) { if (sendUs) { refrMs = millis() - refrAt; sentUs = sendUs; } }, LV_EVENT_REFR_READY, nullptr);
   lv_display_add_event_cb(d, [](lv_event_t* e) {
     auto* a = (lv_area_t*)lv_event_get_param(e);  // the panel only accepts even-aligned windows
     a->x1 &= ~1; a->y1 &= ~1; a->x2 |= 1; a->y2 |= 1;
@@ -1479,6 +1484,7 @@ void setRim(bool on, int width) { if (width) settings.rimWidth = (uint8_t)std::m
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
 void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
 bool awake() { return screenOn; }
+void refresh(uint32_t& ms, uint32_t& sendMs) { ms = refrMs; sendMs = sentUs / 1000; }
 
 void go(const std::string& p) {
   wake();

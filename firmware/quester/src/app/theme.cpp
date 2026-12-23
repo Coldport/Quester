@@ -352,7 +352,8 @@ static void drawRing(lv_event_t* e) {
       char t[5];
       snprintf(t, sizeof t, "%d", d);
       label(l, t, &font_s, p.muted, (int)(c + s * (mid + 1)) - 32, (int)(c + k * (mid + 1)) - 11, 64, 23);
-    } else { const float e = 230 - W * (d % 10 ? .16f : .29f); line(l, c + s * 230, c + k * 230, c + s * e, c + k * e, 2, p.edge, d % 10 ? 150 : 255); }
+    } else if (d % 10 && mapview::swinging()) continue;  // the small marks return when it is still
+    else { const float e = 230 - W * (d % 10 ? .16f : .29f); line(l, c + s * 230, c + k * 230, c + s * e, c + k * e, 2, p.edge, d % 10 ? 150 : 255); }
   }
   static const char* pts[4] = {"N", "E", "S", "W"};
   for (int i = 0; i < 4; i++) {
