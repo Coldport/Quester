@@ -67,7 +67,10 @@ std::shared_ptr<std::vector<uint8_t>> MapStore::tile(int z, uint32_t x, uint32_t
       if (tz > m->info.maxZoom) continue;
       auto d = std::make_shared<std::vector<uint8_t>>();
       if (!m->rd.readTile(tz, tx, ty, *d)) continue;
-      if (cache_.size() >= 6) cache_.erase(cache_.begin());
+      size_t held = d->size();  // city tiles can be half a megabyte each, so count bytes too
+      for (auto& c : cache_) held += c.d->size();
+      while (!cache_.empty() && (cache_.size() >= 6 || held > 800000)) { held -= cache_.front().d->size(); cache_.erase(cache_.begin()); }
+      d->shrink_to_fit();
       cache_.push_back({tz, tx, ty, d});
       return d;
     }
@@ -100,13 +103,13 @@ float MapStore::elevation(double lat, double lon) {
   return dem::sample(*this, w.x * s, w.y * s);
 }
 
-bool MapStore::lines(geo::LatLon a, geo::LatLon b, transit::Data& out) {
+FILE* MapStore::lines(geo::LatLon a, geo::LatLon b, transit::Data& out) {
   std::vector<std::string> paths;
   for (int both = 1; both >= 0; both--)
     for (auto& m : list()) {
       auto in = [&](geo::LatLon p) { return p.lat >= m.minLat && p.lat <= m.maxLat && p.lon >= m.minLon && p.lon <= m.maxLon; };
       if (m.lines && in(a) && in(b) == (both == 1)) paths.push_back(linesPath(m.path));
     }
-  for (auto& p : paths) if (FILE* f = fopen(p.c_str(), "rb")) { const bool ok = out.load(f, 1100000); fclose(f); if (ok) return true; }
-  return false;
+  for (auto& p : paths) if (FILE* f = fopen(p.c_str(), "rb")) { if (out.load(f, 1100000, false)) return f; fclose(f); }
+  return nullptr;
 }

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <new>
 #include "../assets/assets.h"
 #include "../core/geo.h"
 #include "../hal/board.h"
@@ -83,10 +84,17 @@ void task(void*) {
     }
     if (!s) { vTaskDelay(pdMS_TO_TICKS(15)); continue; }
     uint32_t t = millis();
-    bool cov;
-    {
+    bool cov = false, lack = false;
+    try {
       auto l = maps.lock();
       cov = renderer.render(maps, maps, k.z, k.x, k.y, o, s->px, labels);
+    } catch (const std::bad_alloc&) { lack = true; }  // a large route is being worked out; draw this tile later
+    renderer.trim();
+    if (lack) {
+      labels.clear();
+      { std::lock_guard<std::mutex> l(mx); s->state = Empty; }
+      vTaskDelay(pdMS_TO_TICKS(400));
+      continue;
     }
     t = millis() - t;
     {

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <queue>
 #include "mvt.h"
 
@@ -70,6 +71,16 @@ Way judge(Mode m, std::string_view k, std::string_view d, std::string_view acces
 float climbCost(Mode m) { return m == Drive ? 0 : m == Bike ? 9 : 6; }
 float topSpeed(Mode m) { return m == Drive ? 24 : m == Bike ? 5 : kFoot; }  // for the estimate that steers the search
 
+// A growing list in pieces of about 32 KB. A vector would need one free block of twice its size each time it grows.
+template <class T, int Bits> struct Pool {
+  std::vector<std::unique_ptr<T[]>> part;
+  size_t n = 0;
+  size_t size() const { return n; }
+  T& operator[](size_t i) { return part[i >> Bits][i & ((1u << Bits) - 1)]; }
+  const T& operator[](size_t i) const { return part[i >> Bits][i & ((1u << Bits) - 1)]; }
+  void push_back(const T& v) { if (n >> Bits == part.size()) part.emplace_back(new T[1u << Bits]); (*this)[n] = v; n++; }
+};
+
 struct Graph {
   const Tools& tools;
   Mode mode;
@@ -78,9 +89,9 @@ struct Graph {
   Pos ends[2];
   double unit;  // metres per step
   std::vector<char> text = std::vector<char>(1);  // road names, one after the other; 0 is no name
-  std::vector<Node> nodes;
-  std::vector<Edge> edges;
-  std::vector<Pos> bends;
+  Pool<Node, 10> nodes;
+  Pool<Edge, 10> edges;
+  Pool<Pos, 12> bends;
   std::vector<uint32_t> cells = std::vector<uint32_t>(4096, kNone);  // first node per hashed cell; one block, because small ones would use up internal memory
   std::vector<uint64_t> asked, loaded;
   bool full = false;
@@ -123,7 +134,7 @@ struct Graph {
     for (uint32_t i = 0; i < n; i++) { len += meters(q, mid[i]); q = mid[i]; }
     len += meters(q, nodes[b].p);
     const uint32_t at = (uint32_t)bends.size(), e = (uint32_t)edges.size();
-    bends.insert(bends.end(), mid, mid + n);
+    for (uint32_t i = 0; i < n; i++) bends.push_back(mid[i]);
     auto cost = [&](int i) { return r.cost[i] >= kInf ? kInf : len * r.cost[i]; };
     edges.push_back({b, nodes[a].first, at, (uint16_t)n, r.kind, len, cost(0), len * r.time[0], r.name});
     nodes[a].first = e;
@@ -145,7 +156,8 @@ struct Graph {
     const uint64_t want = (uint64_t)x15 << 32 | (uint32_t)y15;
     if (std::find(asked.begin(), asked.end(), want) != asked.end()) return;
     asked.push_back(want);
-    if (full || !tools.room()) { full = true; return; }
+    if (full || !tools.room(nodes.size() * 24 + 150000))  // the search keeps two smaller lists that do grow by doubling
+      { full = true; return; }
     int dz = 0;
     const bool coarse = wide && !fine(x15, y15);
     auto data = coarse ? tools.tile(Z - 1, (uint32_t)x15 >> 1, (uint32_t)y15 >> 1, dz) : tools.tile(Z, (uint32_t)x15, (uint32_t)y15, dz);
@@ -330,7 +342,8 @@ struct Graph {
         const float len = std::max(edges[e].len, .01f);
         auto per = [&](uint32_t k) { return edges[k].cost >= kInf ? kInf : edges[k].cost / len; };
         const Rate r{{per(e), per(e + 1)}, {edges[e].time / len, edges[e + 1].time / len}, edges[e].kind, edges[e].name};
-        std::vector<Pos> m(bends.begin() + edges[e].bends, bends.begin() + edges[e].bends + edges[e].count);
+        std::vector<Pos> m;
+        for (uint32_t k = 0; k < edges[e].count; k++) m.push_back(bends[edges[e].bends + k]);
         nodes.push_back({hits[i].at});
         const uint32_t n = (uint32_t)nodes.size() - 1;
         connect(a, n, m.data(), hits[i].leg, r);
@@ -432,7 +445,7 @@ std::vector<Step> describe(const std::vector<Leg>& legs, Mode m, double unit) {
   return out;
 }
 
-Result attempt(const Tools& tools, Mode mode, geo::LatLon from, geo::LatLon to, bool allRoads) {
+Result attempt(const Tools& tools, Mode mode, geo::LatLon from, geo::LatLon to, bool allRoads, float haste = 1) {
   Result res;
   res.mode = mode;
   res.points = {from, to};
@@ -445,9 +458,10 @@ Result attempt(const Tools& tools, Mode mode, geo::LatLon from, geo::LatLon to, 
   g.leaveIsland(b);
   g.leaveIsland(a);
   const Pos goal = g.nodes[b].p;
-  const float whole = std::max(1.f, g.meters(g.nodes[a].p, goal)), quick = 1 / topSpeed(mode), climb = climbCost(mode);
+  const float whole = std::max(1.f, g.meters(g.nodes[a].p, goal)), quick = haste / topSpeed(mode), climb = climbCost(mode);
   struct State { float cost = kInf; uint32_t via = kNone; bool done = false; };
-  std::vector<State> st(g.nodes.size());
+  Pool<State, 11> st;
+  while (st.size() < g.nodes.size()) st.push_back({});
   using Item = std::pair<float, uint32_t>;
   std::priority_queue<Item, std::vector<Item>, std::greater<Item>> open;
   st[a].cost = 0;
@@ -465,7 +479,7 @@ Result attempt(const Tools& tools, Mode mode, geo::LatLon from, geo::LatLon to, 
     if (g.nodes[n].border) {  // the way goes on in the next tile
       const Pos p = g.nodes[n].p;
       for (int j = -1; j <= 1; j += 2) for (int i = -1; i <= 1; i += 2) g.load((p.x + i * 8) >> 12, (p.y + j * 8) >> 12);
-      st.resize(g.nodes.size());
+      while (st.size() < g.nodes.size()) st.push_back({});
     }
     int ways = 0;
     if (mode == Drive) for (uint32_t e = g.nodes[n].first; e != kNone; e = g.edges[e].next) ways += g.edges[e].kind != Motorway && g.edges[e].kind != Ramp && g.edges[e].kind != Cross;
@@ -534,8 +548,10 @@ float bearing(geo::LatLon a, geo::LatLon b) {
   return (float)(std::atan2(q.x - p.x, p.y - q.y) * 180 / geo::kPi);
 }
 Result find(const Tools& t, Mode m, geo::LatLon from, geo::LatLon to) {
-  auto r = attempt(t, m, from, to, false);
-  if (!r.found && !r.stopped && m >= Bike && r.meters > (m == Drive ? 6000 : 15000) && r.meters <= kMaxMeters[m]) r = attempt(t, m, from, to, true);
+  auto r = attempt(t, m, from, to, false, t.haste);
+  // Out of memory: head straighter for the target. The way may be a little longer than the best one, but far less map is read.
+  if (r.stopped && t.more(0)) r = attempt(t, m, from, to, false, 1.7f);
+  if (!r.found && !r.stopped && m >= Bike && r.meters > (m == Drive ? 6000 : 15000) && r.meters <= kMaxMeters[m]) r = attempt(t, m, from, to, true, t.haste);
   return r;
 }
 }  // namespace route

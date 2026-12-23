@@ -46,7 +46,7 @@ static const uint32_t X = 17000, Y = 11000;
 static geo::LatLon at(int x, int y, int tx = 0) { return geo::toLatLon((X + tx + x / 4096.0) / 32768, (Y + y / 4096.0) / 32768); }
 static std::map<uint32_t, Maker> world;
 static std::shared_ptr<Bytes> get(int z, uint32_t x, uint32_t y, int& dz) { dz = 0; return z == 15 && y == Y && world.count(x - X) ? world[x - X].tile() : nullptr; }
-static route::Result go(geo::LatLon a, geo::LatLon b, route::Mode m = route::Walk, route::HeightFn h = nullptr) { return route::find({get, [](float) { return true; }, [] { return true; }, h}, m, a, b); }
+static route::Result go(geo::LatLon a, geo::LatLon b, route::Mode m = route::Walk, route::HeightFn h = nullptr) { return route::find({get, [](float) { return true; }, [](size_t) { return true; }, h}, m, a, b); }
 static bool near(float a, float b) { return std::fabs(a - b) < b * 0.02f + 2; }
 int main() {
   const std::pair<std::string, std::string> road{"kind", "minor_road"}, path{"kind", "path"};
@@ -90,7 +90,7 @@ int main() {
   auto q = go(at(3500, 2000), at(500, 2050)); CHECK(q.found); CHECK(near(q.meters, r.meters));
   CHECK(std::fabs(r.points.front().lat - at(500, 2050).lat) < 1e-5); CHECK(std::fabs(r.points.back().lon - at(3500, 2000).lon) < 1e-5);
   // Cancel and out-of-memory give the straight line and say so.
-  auto c = route::find({get, [](float) { return true; }, [] { return false; }, nullptr}, route::Walk, at(500, 2050), at(3500, 2000));
+  auto c = route::find({get, [](float) { return true; }, [](size_t) { return false; }, nullptr}, route::Walk, at(500, 2050), at(3500, 2000));
   CHECK(!c.found); CHECK(c.stopped); CHECK(c.points.size() == 2);
 
   // Search: order, merging, and shores that are only the cut-off edge of a tile.
@@ -176,11 +176,11 @@ int main() {
     CHECK(!transit::plan(d, at(2000, 2300, 8), at(2000, 2300), [] { return true; }, t));  // nothing runs back
     CHECK(!transit::plan(d, at(2000, 2000), at(2300, 2000), [] { return true; }, t));
     world.clear();
-    auto r = transit::find(d, {get, [](float) { return true; }, [] { return true; }, nullptr}, at(2000, 2300), at(2000, 2300, 8));
+    auto r = transit::find(d, {get, [](float) { return true; }, [](size_t) { return true; }, nullptr}, at(2000, 2300), at(2000, 2300, 8));
     CHECK(r.found); bool a = false, b = false, c = false;
     for (auto& s : r.steps) { a |= s.text == "Take metro M1 toward Ash"; b |= s.text == "Take bus 7 toward Yew"; c |= s.text == "Get off at Ash, 2 stops"; }
     CHECK(a); CHECK(b); CHECK(c);
-    FILE* f = tmpfile(); transit::Data e; CHECK(d.save(f)); rewind(f); CHECK(e.load(f, 100000)); CHECK(e.calls.size() == 6 && !strcmp(e.str(e.stops[4].name), "Yew")); rewind(f); CHECK(!e.load(f, 50)); fclose(f);
+    FILE* f = tmpfile(); transit::Data e; CHECK(d.save(f)); rewind(f); CHECK(e.load(f, 100000)); CHECK(e.calls.size() == 6 && !strcmp(e.str(e.stops[4].name), "Yew")); rewind(f); CHECK(!e.load(f, 50)); rewind(f); CHECK(e.load(f, 100000, false)); CHECK(e.shapes.empty() && e.shapeAt > 0 && e.calls.size() == 6); fclose(f);
     f = tmpfile(); auto bad2 = d; bad2.calls[1].stop = 99; bad2.save(f); rewind(f); CHECK(!e.load(f, 100000)); fclose(f);
   }
   puts(bad ?

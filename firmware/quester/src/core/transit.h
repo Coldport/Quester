@@ -18,7 +18,8 @@ struct Data {
   std::vector<char> text;
   const char* str(uint32_t o) const { return o < text.size() ? &text[o] : ""; }
   bool save(FILE* f) const;
-  bool load(FILE* f, uint32_t limit);  // limit: bytes of memory it may take
+  bool load(FILE* f, uint32_t limit, bool withShapes = true);  // limit: bytes of memory it may take
+  long shapeAt = 0;  // where the shapes start in the file, if they were left there
 };
 const char* noun(uint8_t kind);
 Pos toPos(geo::LatLon l);
@@ -29,5 +30,6 @@ struct Trip { std::vector<Leg> legs; float seconds = 0; };
 // False when no line helps, that is when walking all the way is as good.
 bool plan(const Data& d, geo::LatLon from, geo::LatLon to, const std::function<bool()>& more, Trip& out);
 // A complete route: the rides plus the walks between them along real paths.
-route::Result find(const Data& d, const route::Tools& t, geo::LatLon from, geo::LatLon to);
+// Takes the data over and frees it before the walks are worked out. file: read shapes from here if they were not loaded.
+route::Result find(Data d, const route::Tools& t, geo::LatLon from, geo::LatLon to, FILE* file = nullptr);
 }

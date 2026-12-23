@@ -28,7 +28,7 @@ class MapStore : public TileProvider, public dem::Provider {
   std::unique_lock<std::mutex> lock() { return std::unique_lock<std::mutex>(m_); }
   std::shared_ptr<std::vector<uint8_t>> tile(int z, uint32_t x, uint32_t y, int& dz) override;
   const uint16_t* tile(uint32_t x, uint32_t y) override;
-  bool lines(geo::LatLon a, geo::LatLon b, transit::Data& out);  // public transport saved with a map that holds both places
+  FILE* lines(geo::LatLon a, geo::LatLon b, transit::Data& out);  // public transport saved with a map that holds both places; close the file
   float elevation(double lat, double lon);
 
  private:

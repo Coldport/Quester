@@ -46,9 +46,9 @@ static void work(route::Mode m, geo::LatLon from, geo::LatLon to, std::shared_pt
       route::Tools t;
       t.tile = [&](int z, uint32_t x, uint32_t y, int& dz) { ahead.around(z, x, y); src.failed = false; auto d = src.tile(z, x, y, dz); if (src.failed) { src.failed = false; d = src.tile(z, x, y, dz); lost |= src.failed; } read++; return d; };
       t.more = [&](float f) { std::lock_guard<std::mutex> g(mx); if (*stop) return false; now.percent = std::max(now.percent, (int)(f * 99)); return true; };
-      t.room = [&] { return !*stop && read < 6000; };
+      t.room = [&](size_t) { return !*stop && read < 6000; };
       t.height = [&](double la, double lo) { auto w = geo::toWorld(la, lo); const double k = (double)(1 << dem::kZoom) * dem::kSize; return dem::sample(src, w.x * k, w.y * k); };
-      *res = m == route::Transit ? transit::find(*lines, t, from, to) : route::find(t, m, from, to);
+      *res = m == route::Transit ? transit::find(transit::Data(*lines), t, from, to) : route::find(t, m, from, to);
       if (!res->found && lost) err = "Some map data did not load. Check the connection and try again";
     }
   }

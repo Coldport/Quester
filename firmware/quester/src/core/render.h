@@ -42,6 +42,7 @@ const LabelColors& labelColors(const RenderOptions& o);
 class TileRenderer {
  public:
   bool begin() { return ras_.begin(); }
+  void trim() { ras_.trim(); if (pts_.capacity() * sizeof(Pt) > 100000) std::vector<Pt>().swap(pts_); }
   // Returns false when no installed map covers the tile (px is then the "no map" pattern).
   bool render(TileProvider& tp, dem::Provider& dp, int z, uint32_t x, uint32_t y, const RenderOptions& o,
               uint16_t* px, std::vector<Label>& labels);

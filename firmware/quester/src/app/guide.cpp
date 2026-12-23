@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <new>
 #include "../core/gpx.h"
 #include "../core/transit.h"
 #include "../core/trip.h"
@@ -39,6 +40,7 @@ static bool rerouted = false, joined = false;  // joined: has been on the path s
 
 static std::shared_ptr<std::vector<uint8_t>> tile(int z, uint32_t x, uint32_t y, int& dz) { auto l = maps.lock(); return maps.tile(z, x, y, dz); }
 
+static const char kTooLarge[] = "This trip is too large to work out here. Plan it in the laptop app and send it.";
 static std::string fmtKm(float m) { return "Too far for this. The limit is " + std::to_string((int)(m / 1000)) + " km."; }
 static TaskHandle_t worker = nullptr;
 static void work(void*) {
@@ -55,6 +57,7 @@ static void work(void*) {
       if (f || r) halt = false;
     }
     if (!f && !r) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); continue; }
+    try {
     if (f) {
       uint32_t t = millis();
       auto v = nearby::find(tile, k, from.lat, from.lon, [&](const std::vector<Place>& p) {
@@ -70,20 +73,29 @@ static void work(void*) {
       route::Tools t;
       t.tile = tile;
       t.more = [](float d) { pct = std::max<int>(pct, (int)(d * 99)); vTaskDelay(1); return !halt.load(); };
-      t.room = [] { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 900000 && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > 400000; };
+      t.room = [](size_t need) { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 450000 + need && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > need; };
+      t.haste = 1.3f;
       t.height = [](double la, double lo) { return maps.elevation(la, lo); };
       std::string why;
       route::Result res;
       if (m == route::Transit) {
         transit::Data d;
-        if (maps.lines(from, to.at, d)) res = transit::find(d, t, from, to.at);
+        if (FILE* f = maps.lines(from, to.at, d)) { res = transit::find(std::move(d), t, from, to.at, f); fclose(f); }
         else { why = "No transport lines on this map. Tick them when you make the map in the laptop app. This is the way on foot."; res = route::find(t, route::Walk, from, to.at); }
       } else res = route::find(t, m, from, to.at);
-      if (res.stopped && !halt) why = "This trip is too large to work out here. Plan it in the laptop app and send it.";
+      if (res.stopped && !halt) why = kTooLarge;
       else if (!res.found && res.meters > route::kMaxMeters[m]) why = fmtKm(route::kMaxMeters[m]);
       std::lock_guard<std::mutex> g(mx);
       if (!halt) { ready = std::move(res); readyWhy = why; haveReady = true; }
       if (!wantRoute) pct = -1;
+    }
+    } catch (const std::bad_alloc&) {  // leave with a plain answer instead of restarting the device
+      std::lock_guard<std::mutex> g(mx);
+      if (f && !wantFind) { busyFind = false; ver++; }
+      if (r && !f) {
+        if (!halt) { ready = {}; ready.mode = m; ready.points = {from, to.at}; readyWhy = kTooLarge; haveReady = true; }
+        if (!wantRoute) pct = -1;
+      }
     }
   }
 }

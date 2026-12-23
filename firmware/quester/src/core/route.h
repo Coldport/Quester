@@ -31,8 +31,9 @@ using HeightFn = std::function<float(double lat, double lon)>;  // metres, below
 struct Tools {
   TileFn tile;
   std::function<bool(float)> more;  // told 0..1 now and then, returns false to stop
-  std::function<bool()> room;       // asked before each tile is read
+  std::function<bool(size_t)> room; // asked before each tile is read: is there a free block of this many bytes?
   HeightFn height;                  // may be empty
+  float haste = 1;                  // above 1 heads straighter for the target: reads less map, may miss the very best way
 };
 constexpr float kMaxMeters[] = {60000, 60000, 120000, 200000, 80000};
 // Every mode except Transit, which is in transit.h.

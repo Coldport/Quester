@@ -23,15 +23,19 @@ bool Data::save(FILE* f) const {
   const uint32_t n[5] = {(uint32_t)stops.size(), (uint32_t)lines.size(), (uint32_t)calls.size(), (uint32_t)shapes.size(), (uint32_t)text.size()};
   return f && fwrite("QTR1", 1, 4, f) == 4 && fwrite(n, 4, 5, f) == 5 && put(f, stops) && put(f, lines) && put(f, calls) && put(f, shapes) && put(f, text);
 }
-bool Data::load(FILE* f, uint32_t limit) {
+bool Data::load(FILE* f, uint32_t limit, bool withShapes) {
   char m[4];
   uint32_t n[5];
   if (!f || fread(m, 1, 4, f) != 4 || memcmp(m, "QTR1", 4) || fread(n, 4, 5, f) != 5) return false;
-  const uint64_t need = (uint64_t)n[0] * sizeof(Stop) + (uint64_t)n[1] * sizeof(Line) + (uint64_t)n[2] * sizeof(Call) + (uint64_t)n[3] * sizeof(Pos) + n[4];
-  if (need > limit || !get(f, stops, n[0]) || !get(f, lines, n[1]) || !get(f, calls, n[2]) || !get(f, shapes, n[3]) || !get(f, text, n[4])) return false;
+  const uint64_t need = (uint64_t)n[0] * sizeof(Stop) + (uint64_t)n[1] * sizeof(Line) + (uint64_t)n[2] * sizeof(Call) + (withShapes ? (uint64_t)n[3] * sizeof(Pos) : 0) + n[4];
+  if (need > limit || !get(f, stops, n[0]) || !get(f, lines, n[1]) || !get(f, calls, n[2]) ) return false;
+  shapes.clear();
+  shapeAt = ftell(f);
+  if (withShapes ? !get(f, shapes, n[3]) : fseek(f, (long)(n[3] * sizeof(Pos)), SEEK_CUR) != 0) return false;
+  if (!get(f, text, n[4])) return false;
   if (text.empty() || text.back()) return false;
   for (auto& l : lines) if ((uint64_t)l.first + l.calls > calls.size()) return false;
-  for (auto& c : calls) if (c.stop >= stops.size() || (uint64_t)c.shape + c.bends > shapes.size()) return false;
+  for (auto& c : calls) if (c.stop >= stops.size() || (uint64_t)c.shape + c.bends > n[3]) return false;
   return true;
 }
 
@@ -106,7 +110,7 @@ bool plan(const Data& d, geo::LatLon from, geo::LatLon to, const std::function<b
   return true;
 }
 
-route::Result find(const Data& d, const route::Tools& t, geo::LatLon from, geo::LatLon to) {
+route::Result find(Data d, const route::Tools& t, geo::LatLon from, geo::LatLon to, FILE* file) {
   using namespace route;
   Trip trip;
   bool halted = false;
@@ -120,23 +124,38 @@ route::Result find(const Data& d, const route::Tools& t, geo::LatLon from, geo::
   r.mode = Transit;
   r.found = true;
   float done = 0;
+  // Keep only what the chosen rides need; the rest is large, and the walks need the memory.
+  struct Ride { std::string on, off, boardAt; std::vector<Pos> way; };
+  std::vector<Ride> rides(trip.legs.size());
+  for (size_t i = 0; i < trip.legs.size(); i++) {
+    const Leg& l = trip.legs[i];
+    if (!l.ride) continue;
+    const Line& ln = d.lines[l.line];
+    const uint32_t n = l.b - l.a;
+    Ride& q = rides[i];
+    q.on = std::string("Take ") + noun(ln.kind) + " " + d.str(ln.name);
+    if (*d.str(ln.to)) q.on += std::string(" toward ") + d.str(ln.to);
+    q.boardAt = d.str(d.stops[d.calls[l.a].stop].name);
+    const char* name = d.str(d.stops[d.calls[l.b].stop].name);
+    q.off = std::string("Get off at ") + (*name ? name : "the stop") + ", " + std::to_string(n) + (n == 1 ? " stop" : " stops");
+    q.way.push_back(l.from);
+    for (uint32_t k = l.a + 1; k <= l.b; k++) {
+      const Call& c = d.calls[k];
+      std::vector<Pos> bit(c.bends);
+      if (!d.shapes.empty()) bit.assign(d.shapes.begin() + c.shape, d.shapes.begin() + c.shape + c.bends);
+      else if (c.bends && (!file || fseek(file, d.shapeAt + (long)(c.shape * sizeof(Pos)), SEEK_SET) || fread(bit.data(), sizeof(Pos), c.bends, file) != c.bends)) bit.clear();
+      q.way.insert(q.way.end(), bit.begin(), bit.end());
+      q.way.push_back(d.stops[c.stop].p);
+    }
+  }
+  d = Data();
   auto extend = [&](geo::LatLon p) { if (!r.points.empty()) r.meters += geo::distance(r.points.back().lat, r.points.back().lon, p.lat, p.lon); r.points.push_back(p); };
   for (size_t i = 0; i < trip.legs.size(); i++) {
     const Leg& l = trip.legs[i];
     if (l.ride) {
-      const Line& ln = d.lines[l.line];
-      const uint32_t n = l.b - l.a;
-      std::string on = std::string("Take ") + noun(ln.kind) + " " + d.str(ln.name);
-      if (*d.str(ln.to)) on += std::string(" toward ") + d.str(ln.to);
-      r.steps.push_back({r.meters, Board, on});
-      extend(toLatLon(l.from));
-      for (uint32_t k = l.a + 1; k <= l.b; k++) {
-        const Call& c = d.calls[k];
-        for (uint32_t j = 0; j < c.bends; j++) extend(toLatLon(d.shapes[c.shape + j]));
-        extend(toLatLon(d.stops[c.stop].p));
-      }
-      const char* name = d.str(d.stops[d.calls[l.b].stop].name);
-      r.steps.push_back({r.meters, Leave, std::string("Get off at ") + (*name ? name : "the stop") + ", " + std::to_string(n) + (n == 1 ? " stop" : " stops")});
+      r.steps.push_back({r.meters, Board, rides[i].on});
+      for (auto& p : rides[i].way) extend(toLatLon(p));
+      r.steps.push_back({r.meters, Leave, rides[i].off});
       r.seconds += l.seconds;
     } else {
       const geo::LatLon a = i ? toLatLon(l.from) : from, b = i + 1 < trip.legs.size() ? toLatLon(l.to) : to;
@@ -148,7 +167,7 @@ route::Result find(const Data& d, const route::Tools& t, geo::LatLon from, geo::
         w = route::find(sub, Walk, a, b);
         if (w.stopped && !t.more(base)) { r.stopped = true; r.found = false; r.points = {from, to}; r.steps.clear(); return r; }
       }
-      const char* next = i + 1 < trip.legs.size() ? d.str(d.stops[d.calls[trip.legs[i + 1].a].stop].name) : "";
+      const std::string next = i + 1 < trip.legs.size() ? rides[i + 1].boardAt : "";
       const float at = r.meters;
       if (!w.found) { extend(a); extend(b); r.seconds += l.seconds; }
       else {
@@ -156,7 +175,7 @@ route::Result find(const Data& d, const route::Tools& t, geo::LatLon from, geo::
         for (auto& p : w.points) extend(p);
         r.seconds += w.seconds; r.up += w.up; r.down += w.down; r.offPath += w.offPath;
       }
-      if (*next && w.found) r.steps.push_back({r.meters, Straight, std::string("Go to ") + next});
+      if (!next.empty() && w.found) r.steps.push_back({r.meters, Straight, std::string("Go to ") + next});
     }
     done += 1.f / trip.legs.size();
   }
