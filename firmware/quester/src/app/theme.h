@@ -15,7 +15,7 @@ void setPower(int percent, bool charging, bool usb);
 void testBattery(int percent);                            // USB console only; -1 returns to the real reading
 lv_obj_t* compassRing(lv_obj_t* parent);                      // full-screen overlay, for every theme
 void compassPointer(lv_obj_t* parent);                   // the arrow on the ring, or at the screen's edge without it; goes on top of the buttons
-// Heading shown by the pointer: degrees clockwise from true north, faint while the sensor is unsure.
+// Where the device points: degrees clockwise from true north. The ring turns against it, so its arrow points to true north; faint while the sensor is unsure.
 void setHeading(bool sure, bool known, float degrees);
 // Direction of the place being navigated to: a bar on the ring, degrees clockwise from true north.
 void setTarget(bool known, float degrees);

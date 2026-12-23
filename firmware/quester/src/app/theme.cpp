@@ -327,6 +327,9 @@ static int fake = -1;
 void testBattery(int p) { fake = p; pct = p; onUsb = chg = false; }
 void setPower(int p, bool c, bool u) { if (fake < 0) { pct = p; chg = c; onUsb = u; } }
 
+// The rim is a real compass: it turns so that N and the arrow point to true north, and the top is where the device points.
+// Without a heading it stays with north up, like the map.
+static float onRim(float bearing) { return known ? bearing - heading : bearing; }
 static void drawRing(lv_event_t* e) {
   lv_layer_t* l = lv_event_get_layer(e);
   const lv_area_t clip = l->_clip_area;
@@ -339,7 +342,7 @@ static void drawRing(lv_event_t* e) {
   auto seen = [&](float y, int m) { return y + m >= clip.y1 && y - m <= clip.y2; };
   for (int d = 0; d < 360; d += 5) {
     if (d % 90 == 0) continue;
-    float s = sinf(d * kRad), k = -cosf(d * kRad);
+    float s = sinf(onRim(d) * kRad), k = -cosf(onRim(d) * kRad);
     if (!seen(c + k * mid, W / 2 + 14)) continue;
     bool major = d % 30 == 0;
     if (major) {
@@ -350,7 +353,7 @@ static void drawRing(lv_event_t* e) {
   }
   static const char* pts[4] = {"N", "E", "S", "W"};
   for (int i = 0; i < 4; i++) {
-    float s = sinf(i * 90 * kRad), k = -cosf(i * 90 * kRad);
+    float s = sinf(onRim(i * 90) * kRad), k = -cosf(onRim(i * 90) * kRad);
     const lv_font_t* f = W >= 34 ? &font_l : W >= 26 ? &font_m : &font_s;
     const int h = face(f)->line_height;
     if (seen(c + k * mid, 24)) label(l, pts[i], f, i ? p.text : light() ? p.accent : p.alert, (int)(c + s * mid) - 20, (int)(c + k * mid) - h / 2, 40, h);
@@ -362,13 +365,13 @@ static float aim = 0;
 static constexpr int kAimHalf = 9;  // the bar spans twice this many degrees
 static void drawTarget(lv_layer_t* l) {  // on the ring, or along the edge of the screen without it
   constexpr int c = 233;
-  const int w = settings.rim ? settings.rimWidth : 12, a = (int)lroundf(aim) + 270;
+  const int w = settings.rim ? settings.rimWidth : 12, a = (int)lroundf(onRim(aim)) + 990;
   const bool on = known && fabsf(remainderf(aim - heading, 360)) < 8;  // facing it
   arc(l, c, c, c, w, (a - kAimHalf - 1) % 360, (a + kAimHalf + 1) % 360, 0xFFFFFF);
   arc(l, c, c, c - 2, w - 4, (a - kAimHalf) % 360, (a + kAimHalf) % 360, on ? 0x18A558 : 0x1273E6);
   if (w < 26) return;
   const float r = c - w / 2.f;
-  label(l, IC_FLAG, &icon_s, 0xFFFFFF, (int)(c + sinf(aim * kRad) * r) - 14, (int)(c - cosf(aim * kRad) * r) - 12, 28, 24);
+  label(l, IC_FLAG, &icon_s, 0xFFFFFF, (int)(c + sinf(onRim(aim) * kRad) * r) - 14, (int)(c - cosf(onRim(aim) * kRad) * r) - 12, 28, 24);
 }
 static void drawPointer(lv_event_t* e) {
   if (aimed) drawTarget(lv_event_get_layer(e));
@@ -377,7 +380,7 @@ static void drawPointer(lv_event_t* e) {
   const lv_area_t clip = l->_clip_area;
   const Palette& p = cur();
   constexpr int c = 233;
-  const float s = sinf(heading * kRad), k = -cosf(heading * kRad), m = reach();
+  const float s = sinf(onRim(0) * kRad), k = -cosf(onRim(0) * kRad), m = reach();
   if (c + k * m + 30 < clip.y1 || c + k * m - 30 > clip.y2) return;
   lv_opa_t o = sure ? 255 : 120;
   auto pt = [&](float r, float side, float& x, float& y) { x = c + s * r - k * side; y = c + k * r + s * side; };
@@ -401,27 +404,32 @@ void compassPointer(lv_obj_t* parent) {
   pointer = overlay(parent, drawPointer);
   lv_obj_add_event_cb(pointer, [](lv_event_t* e) { if (pointer == lv_event_get_target(e)) pointer = nullptr; }, LV_EVENT_DELETE, nullptr);
 }
-static void touchTarget() {
-  if (!pointer || !aimed) return;
-  const float r = 233 - (settings.rim ? settings.rimWidth : 12) / 2.f;
-  int x = 233 + (int)(sinf(aim * kRad) * r), y = 233 - (int)(cosf(aim * kRad) * r);
-  lv_area_t a{x - 54, y - 54, x + 54, y + 54};
+static void touchAt(float bearing, float r, int half) {
+  int x = 233 + (int)(sinf(onRim(bearing) * kRad) * r), y = 233 - (int)(cosf(onRim(bearing) * kRad) * r);
+  lv_area_t a{x - half, y - half, x + half, y + half};
   lv_obj_invalidate_area(pointer, &a);
 }
-void setHeading(bool m, bool k, float d) {
-  if (m == sure && k == known && fabsf(remainderf(d - heading, 360)) < 1) return;
-  auto touch = [] {  // redraw only around the pointer
-    if (!pointer || !known) return;
-    int x = 233 + (int)(sinf(heading * kRad) * reach()), y = 233 - (int)(cosf(heading * kRad) * reach());
-    lv_area_t a{x - 26, y - 26, x + 26, y + 26};
+static void touchTarget() { if (pointer && aimed) touchAt(aim, 233 - (settings.rim ? settings.rimWidth : 12) / 2.f, 54); }
+static void touchRim() {  // all of the ring in small pieces, which leaves the map inside it alone
+  if (!pointer) return;
+  if (!settings.rim) { if (known) touchAt(0, reach(), 26); touchTarget(); return; }
+  constexpr int n = 24;
+  const float in = 214 - settings.rimWidth;
+  for (int i = 0; i < n; i++) {
+    float x0 = 466, y0 = 466, x1 = 0, y1 = 0;
+    for (int k = 0; k < 3; k++) for (float q : {in, 235.f}) {
+      const float a = (i + k * .5f) * 360 / n * kRad, x = 233 + sinf(a) * q, y = 233 - cosf(a) * q;
+      x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x); y1 = std::max(y1, y);
+    }
+    lv_area_t a{(int)x0 - 1, (int)y0 - 1, (int)x1 + 1, (int)y1 + 1};
     lv_obj_invalidate_area(pointer, &a);
-  };
-  auto facing = [] { return aimed && known && fabsf(remainderf(aim - heading, 360)) < 8; };
-  const bool was = facing();
-  touch();
+  }
+}
+void setHeading(bool m, bool k, float d) {
+  if (m == sure && k == known && (!k || fabsf(remainderf(d - heading, 360)) < 1.5f)) return;
+  touchRim();
   sure = m; known = k; heading = d;
-  touch();
-  if (facing() != was) touchTarget();  // its colour changes
+  if (!settings.rim) touchRim();
 }
 void setTarget(bool k, float d) {
   if (k == aimed && fabsf(remainderf(d - aim, 360)) < 1) return;
