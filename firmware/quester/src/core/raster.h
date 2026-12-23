@@ -22,6 +22,7 @@ class Raster {
   void clear(uint16_t c);
   // Path building: closed contours, any number, consistent winding.
   void reset() { edges_.clear(); minY_ = 1e9f; maxY_ = -1e9f; }
+  void trim() { if (edges_.capacity() * sizeof(Edge) > 200000) std::vector<Edge>().swap(edges_); }  // give back what a dense tile needed
   void contour(const Pt* p, size_t n);
   void segment(Pt a, Pt b, float width, bool roundEnds);
   void polyline(const Pt* p, size_t n, float width);

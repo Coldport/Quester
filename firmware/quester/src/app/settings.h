@@ -13,6 +13,7 @@ struct Settings {
   uint8_t zoom = 14;
   uint8_t theme = 0;          // theme::Id
   uint16_t hide = 0;          // Show bits in core/render.h that are off
+  uint8_t travel = 0;         // route::Mode last used
   uint32_t pin = 0;           // access code for the laptop app
   std::vector<std::pair<std::string, std::string>> networks;
   void load();

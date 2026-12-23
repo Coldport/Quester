@@ -22,7 +22,7 @@ long request(const std::string& url, std::string& body, const Opt& o) {
   curl_easy_reset(c);
   body.clear();
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(c, CURLOPT_USERAGENT, "Quester-Desktop/1.0");
+  curl_easy_setopt(c, CURLOPT_USERAGENT, "offline-map-client/1.0");
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 8L);
   curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 100L);

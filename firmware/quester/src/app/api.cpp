@@ -37,7 +37,7 @@ std::string files() {
   char b[200];
   bool first = true;
   for (auto& m : maps.list()) {
-    snprintf(b, sizeof b, "\"size\":%llu,\"sd\":%d,\"zoom\":%d,\"relief\":%d,\"box\":[%.5f,%.5f,%.5f,%.5f]}", m.size, (int)m.where, m.maxZoom, m.relief, m.minLat, m.minLon, m.maxLat, m.maxLon);
+    snprintf(b, sizeof b, "\"size\":%llu,\"sd\":%d,\"zoom\":%d,\"relief\":%d,\"lines\":%d,\"box\":[%.5f,%.5f,%.5f,%.5f]}", m.size, (int)m.where, m.maxZoom, m.relief, m.lines, m.minLat, m.minLon, m.maxLat, m.maxLon);
     o += (first ? "" : ",") + ("{\"path\":\"" + esc(m.path)) + "\",\"name\":\"" + esc(m.name) + "\"," + b;
     first = false;
   }
@@ -74,21 +74,22 @@ std::string incoming(const std::string& n, uint64_t size, bool sd, std::string& 
   size_t dot = n.rfind('.');
   std::string ext = dot == std::string::npos ? "" : n.substr(dot);
   for (auto& c : ext) c = (char)tolower(c);
-  bool map = ext == ".pmtiles" || ext == ".qdem";
+  bool map = ext == ".pmtiles" || ext == ".qdem" || ext == ".qtr";
   if (!map && ext != ".gpx") return "Only maps and GPX files can be sent";
   if (sd && !storage::sdReady()) return "No SD card in the device";
   auto w = sd ? storage::Where::Sd : storage::Where::Internal;
   if (!size || storage::freeBytes(w) < size + 65536) return "Not enough free space on the device";
   final = storage::root(w) + (map ? "/maps/" : "/routes/") + storage::cleanName(n.substr(0, dot)) + ext;
   part = final + ".part";
-  // A relief file without its map is left over from an interrupted transfer and may be replaced.
-  if (ext == ".qdem" && !known(final.substr(0, final.size() - 5) + ".pmtiles")) unlink(final.c_str());
+  // A relief or transport file without its map is left over from an interrupted transfer and may be replaced.
+  if (map && ext != ".pmtiles" && !known(final.substr(0, final.size() - ext.size()) + ".pmtiles")) unlink(final.c_str());
   if (access(final.c_str(), F_OK) == 0) return "A file with that name is already on the device";
   return "";
 }
 bool commit(const std::string& part, const std::string& final) {
   if (rename(part.c_str(), final.c_str())) { unlink(part.c_str()); return false; }
-  if (isMap(final)) { maps.rescan(); mapsChanged = true; }
+  const bool lines = final.size() > 4 && final.substr(final.size() - 4) == ".qtr";  // may be added to a map that is already here
+  if (isMap(final) || (lines && known(final.substr(0, final.size() - 4) + ".pmtiles"))) { maps.rescan(); mapsChanged = true; }
   return true;
 }
 void setClock(long t, int tz) {

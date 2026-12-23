@@ -8,7 +8,7 @@
 #include <vector>
 #include "flash.h"
 #include "world.h"
-struct DevFile { std::string path, name; uint64_t size = 0; bool sd = false, route = false, relief = false; world::Area box; int zoom = 0; };
+struct DevFile { std::string path, name; uint64_t size = 0; bool sd = false, route = false, relief = false, lines = false; world::Area box; int zoom = 0; };
 struct DevNet { std::string ssid; int rssi = 0; bool open = false; };
 struct DevState {
   enum Link { None, Usb, Wifi } link = None;

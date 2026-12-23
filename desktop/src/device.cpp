@@ -63,7 +63,7 @@ static void readStatus(const Json& j, DevState::Link link) {
   st.intFree = (uint64_t)j["intFree"].num(); st.intTotal = (uint64_t)j["intTotal"].num(); st.sdFree = (uint64_t)j["sdFree"].num(); st.sdTotal = (uint64_t)j["sdTotal"].num();
 }
 static void readFiles(const Json& j) {
-  auto conv = [](const Json& a) { std::vector<DevFile> v; for (auto& e : a.a) { DevFile f; f.path = e["path"].s; f.name = e["name"].s; f.size = (uint64_t)e["size"].num(); f.sd = e["sd"].yes(); f.route = e["route"].yes(); f.relief = e["relief"].yes(); f.zoom = (int)e["zoom"].num(); auto& b = e["box"]; f.box = {b.at(0).num(), b.at(1).num(), b.at(2).num(), b.at(3).num()}; v.push_back(f); } return v; };
+  auto conv = [](const Json& a) { std::vector<DevFile> v; for (auto& e : a.a) { DevFile f; f.path = e["path"].s; f.name = e["name"].s; f.size = (uint64_t)e["size"].num(); f.sd = e["sd"].yes(); f.route = e["route"].yes(); f.relief = e["relief"].yes(); f.lines = e["lines"].yes(); f.zoom = (int)e["zoom"].num(); auto& b = e["box"]; f.box = {b.at(0).num(), b.at(1).num(), b.at(2).num(), b.at(3).num()}; v.push_back(f); } return v; };
   auto m = conv(j["maps"]), t = conv(j["trails"]);
   std::lock_guard<std::mutex> g(mx);
   st.maps = m; st.trails = t;

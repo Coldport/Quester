@@ -32,16 +32,31 @@ std::atomic<int> themeWanted{-1}, layersWanted{-1};
 using Fn = std::function<void()>;
 lv_color_t C(uint32_t c) { return lv_color_hex(c); }
 
-lv_obj_t *mapScr, *hudTime, *hudGps, *hudBat, *hudPill, *hudRec, *hudFollow, *hudScale, *hudScaleBar, *hudHint, *hudGuide, *hudGuideText, *body;
+lv_obj_t *mapScr, *hudTime, *hudGps, *hudBat, *hudPill, *hudRec, *hudFollow, *hudScale, *hudScaleBar, *hudHint, *hudGuide, *hudGuideText, *hudGuideSub, *hudGuideIcon, *body;
 Fn pageTick;
 lv_image_dsc_t scene{};
 board::Power power;
 
 void showMap(); void showMenu(); void showHike(); void showTrails(); void showTrail(const storage::FileInfo& f); void showGetMaps();
-void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide();
+void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide(); void showPlan(); void showEnd(bool first);
 void showKeyboard(const char* title, const std::string& text, bool secret, std::function<void(std::string)> ok, Fn back);
 
 // ---------- helpers ----------
+const char* modeIcon(int m) { static const char* const i[] = {IC_WALK, IC_TREKKING, IC_BIKE, IC_CAR, IC_BUS}; return i[m < route::Modes ? m : 0]; }
+const char* turnIcon(route::Turn t) {
+  switch (t) {
+    case route::SlightLeft: return IC_ARROW_UP_LEFT; case route::Left: return IC_ARROW_LEFT; case route::SharpLeft: return IC_ARROW_SHARP_TURN_LEFT;
+    case route::SlightRight: return IC_ARROW_UP_RIGHT; case route::Right: return IC_ARROW_RIGHT; case route::SharpRight: return IC_ARROW_SHARP_TURN_RIGHT;
+    case route::Back: return IC_ARROW_BACK_UP; case route::Board: return IC_BUS; case route::Leave: return IC_MAP_PIN; case route::Arrive: return IC_FLAG; default: return IC_ARROW_UP;
+  }
+}
+// "Turn left onto Main Street" as "Main Street" and "Turn left": the name matters most on a small screen.
+std::pair<std::string, std::string> halves(const std::string& s) {
+  for (const char* w : {" to stay on ", " onto ", " on "}) { size_t i = s.find(w); if (i != std::string::npos) return {s.substr(i + strlen(w)), s.substr(0, i)}; }
+  for (const char* w : {"Take ", "Get off at ", "Go to "}) if (!s.compare(0, strlen(w), w)) return {s.substr(strlen(w)), std::string(w, strlen(w) - 1)};
+  return {s, ""};
+}
+std::string spell(float s) { int m = std::max(1, (int)(s / 60 + .5f)); char b[24]; if (m < 60) snprintf(b, sizeof b, "%d min", m); else snprintf(b, sizeof b, "%d h %02d min", m / 60, m % 60); return b; }
 void click(lv_obj_t* o, Fn f) {
   auto* h = new Fn(std::move(f));
   lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
@@ -257,16 +272,22 @@ void buildMap() {
   click(hudHint, showGetMaps);
 
   hudGuide = box(mapScr);
-  lv_obj_set_size(hudGuide, ring ? 210 : 262, 46);
+  const int gw = ring ? 226 : 290;
+  lv_obj_set_size(hudGuide, gw, 64);
   lv_obj_align(hudGuide, LV_ALIGN_TOP_MID, 0, ring ? 102 : 60);
   lv_obj_set_style_radius(hudGuide, 23, 0);
   lv_obj_set_style_bg_color(hudGuide, C(0x1273E6), 0);
   lv_obj_set_style_bg_opa(hudGuide, 245, 0);
-  lv_obj_align(text(hudGuide, &icon_s, 0xFFFFFF, IC_FLAG), LV_ALIGN_LEFT_MID, 14, 0);
+  hudGuideIcon = text(hudGuide, &icon_m, 0xFFFFFF, IC_FLAG);
+  lv_obj_align(hudGuideIcon, LV_ALIGN_LEFT_MID, 14, 0);
   hudGuideText = text(hudGuide, &font_s, 0xFFFFFF, "");
-  lv_obj_set_size(hudGuideText, (ring ? 210 : 262) - 58, 24);
+  lv_obj_set_size(hudGuideText, gw - 76, 24);
   lv_label_set_long_mode(hudGuideText, LV_LABEL_LONG_DOT);
-  lv_obj_align(hudGuideText, LV_ALIGN_LEFT_MID, 42, 0);
+  lv_obj_align(hudGuideText, LV_ALIGN_TOP_LEFT, 58, 8);
+  hudGuideSub = text(hudGuide, &font_s, 0xD6E6FF, "");
+  lv_obj_set_size(hudGuideSub, gw - 76, 24);
+  lv_label_set_long_mode(hudGuideSub, LV_LABEL_LONG_DOT);
+  lv_obj_align(hudGuideSub, LV_ALIGN_TOP_LEFT, 58, 32);
   lv_obj_add_flag(hudGuide, LV_OBJ_FLAG_HIDDEN);
   click(hudGuide, showGuide);
 }
@@ -299,7 +320,12 @@ void updateMap() {
   (mapview::coveredHere() ? lv_obj_add_flag : lv_obj_remove_flag)(hudHint, LV_OBJ_FLAG_HIDDEN);
   auto gd = guide::info();
   (gd.active ? lv_obj_remove_flag : lv_obj_add_flag)(hudGuide, LV_OBJ_FLAG_HIDDEN);
-  if (gd.active) lv_label_set_text(hudGuideText, (gd.arrived ? "Arrived: " + gd.name : dist(gd.left) + "  " + gd.name).c_str());
+  if (gd.active) {
+    const bool turn = !gd.arrived && gd.mapped && !gd.step.empty();
+    lv_label_set_text(hudGuideIcon, gd.arrived ? IC_FLAG : turn ? turnIcon(gd.turn) : modeIcon(gd.mode));
+    lv_label_set_text(hudGuideText, (gd.arrived ? "Arrived" : turn ? (gd.stepIn > 15 ? dist(gd.stepIn) + "  " : "") + halves(gd.step).first : gd.name).c_str());
+    lv_label_set_text(hudGuideSub, (gd.arrived ? gd.name : gd.mapped ? dist(gd.left) + ", " + spell(gd.seconds) : dist(gd.left) + " in a straight line").c_str());
+  }
 }
 void showMap() { pageTick = updateMap; load(mapScr); mapview::setZoom(mapview::zoom()); updateMap(); }
 
@@ -355,17 +381,19 @@ const KindLook kKinds[] = {{nearby::Water, IC_DROPLET, "Water", "Taps, springs, 
                            {nearby::Medical, IC_PLUS, "Help", "Medical, rangers, police, fire"}, {nearby::Toilets, IC_TOILET_PAPER, "Toilets", ""},
                            {nearby::Parking, IC_PARKING, "Parking", "And trailheads"}, {nearby::Transit, IC_TRAIN, "Transit", "Trains, buses, ferries"},
                            {nearby::Parks, IC_TREES, "Parks", ""}, {nearby::Peaks, IC_MOUNTAIN, "Peaks", ""}, {nearby::Views, IC_EYE, "Views", "Viewpoints and waterfalls"}};
+int pickFor = 0;  // whose place is being looked for: 0 none yet, 1 the start, 2 the target
 void showFind() {
-  page("Find", [] { guide::cancel(); showMenu(); });
+  page(pickFor == 1 ? "Find a start" : pickFor == 2 ? "Find a target" : "Find", [] { guide::cancel(); if (pickFor) showEnd(pickFor == 1); else showMenu(); });
   auto g = guide::info();
-  if (g.active) sign(IC_FLAG, g.name, "Path on the map now", showGuide);
+  if (g.active && !pickFor) sign(IC_FLAG, g.name, "On the map now", showGuide);
+  if (!pickFor) sign(IC_NAVIGATION, "Start to target", "Walk, hike, bike, drive, transit", showPlan);
   for (auto& k : kKinds) { auto kind = k.k; sign(k.icon, k.name, k.sub, [kind] { guide::search(kind); showNear(kind); }); }
 }
-void showRouting(nearby::Kind k) {
+void showRouting(Fn back) {
   lv_obj_t* s = blank();
-  lv_obj_align(text(s, &font_m, kCream, "Finding a path"), LV_ALIGN_CENTER, 0, -84);
+  lv_obj_align(text(s, &font_m, kCream, "Finding the way"), LV_ALIGN_CENTER, 0, -84);
   lv_obj_t* n = text(s, &font_l, kBlaze, "0%");
-  lv_obj_align(roundBtn(s, 76, IC_X, kWood, kCream, [k] { guide::cancel(); showNear(k); }), LV_ALIGN_CENTER, 0, 110);
+  lv_obj_align(roundBtn(s, 76, IC_X, kWood, kCream, [back] { guide::cancel(); back(); }), LV_ALIGN_CENTER, 0, 110);
   pageTick = [n] {
     int p = guide::routing();
     if (p < 0) return showMap();
@@ -395,24 +423,55 @@ void showNear(nearby::Kind k) {
     if (busy) note(v.empty() ? "Looking on your maps..." : "Still looking further out...", kBlaze);
     if (!guide::fromGps()) note("No GPS position yet. Distances are from the middle of the map.");
     if (v.empty() && !busy) note("None found on the maps around you. A larger map may show some.", kCream);
-    for (auto& p : v) sign(look->icon, p.name, dist(p.dist) + " " + nearby::direction(p.bearing) + (p.name == p.what ? "" : "  " + p.what), [p, k] { guide::go(p); showRouting(k); });
+    for (auto& p : v) sign(look->icon, p.name, dist(p.dist) + " " + nearby::direction(p.bearing) + (p.name == p.what ? "" : "  " + p.what), [p] { (pickFor == 1 ? guide::start : guide::target) = {true, p.name, {p.lat, p.lon}}; pickFor = 0; showPlan(); });
     if (k == nearby::Water && !v.empty()) note("Streams and springs may be dry. Treat their water before you drink it.");
   };
   pageTick();
 }
+// ---------- start to target ----------
+void showEnd(bool first) {
+  page(first ? "Start" : "Target", [] { pickFor = 0; showPlan(); });
+  auto set = [first](const char* name) { double a, b; mapview::center(a, b); (first ? guide::start : guide::target) = {true, name, {a, b}}; };
+  if (first) sign(IC_CURRENT_LOCATION, "My position", gps::last().valid ? "" : "Waiting for GPS", [] { guide::start = {}; showPlan(); });
+  sign(IC_SEARCH, "Find a place", "From your maps", [first] { pickFor = first ? 1 : 2; showFind(); });
+  sign(IC_MAP_PIN, "Middle of the map", "Move the map first, then pick this", [set] { set("Point on the map"); showPlan(); });
+  if (!first && guide::start.set) sign(IC_ARROWS_EXCHANGE, "Swap start and target", "", [] { std::swap(guide::start, guide::target); showPlan(); });
+}
+void showPlan() {
+  pickFor = 0;
+  page("Route", [] { guide::cancel(); showFind(); });
+  const bool gps = gps::last().valid;
+  sign(IC_CURRENT_LOCATION, guide::start.set ? guide::start.name : gps ? "My position" : "Middle of the map", guide::start.set || gps ? "Start" : "Start, until GPS has a position", [] { showEnd(true); });
+  sign(IC_FLAG, guide::target.set ? guide::target.name : "Choose a target", "Target", [] { showEnd(false); });
+  if (!guide::target.set) return;
+  static const char* const how[] = {"Shortest way on foot", "Prefers trails, minds the climb", "Prefers cycle paths and quiet roads", "Follows one-way streets", "Needs lines saved with the map"};
+  for (int i = 0; i < route::Modes; i++) {
+    const int m = i == 0 ? settings.travel : i <= settings.travel ? i - 1 : i;  // last used first
+    sign(modeIcon(m), route::name((route::Mode)m), how[m], [m] { if (settings.travel != m) { settings.travel = (uint8_t)m; settings.save(); } guide::go((route::Mode)m); showRouting(showPlan); });
+  }
+}
 void showGuide() {
   auto g = guide::info();
-  page(g.arrived ? "Arrived" : "On the way", showMap);
+  page(g.arrived ? "Arrived" : route::name(g.mode), showMap);
   note(g.name, kCream);
   if (!g.arrived) {
-    int min = std::max(1, (int)(g.left / 75));  // 4.5 km/h on the flat
-    note(dist(g.left) + " to go" + (g.mapped ? ", about " + (min < 60 ? fmt("%d min", min) : fmt("%d h %02d min", min / 60, min % 60)) + " on flat ground" : ", straight line"), kBlaze);
-    if (!g.mapped) note("Your maps show no walkable way there. The broken line is only the direction.");
+    note(dist(g.left) + (g.mapped ? ", " + spell(g.seconds) : " in a straight line") + (g.up > 0 ? "\n" + height(g.up) + " to climb in all" : ""), kBlaze);
+    if (!g.note.empty()) note(g.note, kRed);
+    if (!g.mapped) note("Your maps show no way there. The broken line is only the direction.");
     else {
-      if (g.offPath > 150) note(dist(g.offPath) + " of it is away from any mapped path.", kRed);
-      note("From map data. Check signs, closures and conditions.");
+      if (g.offPath > 150) note(dist(g.offPath) + " of it is away from any mapped way.", kRed);
+      const bool rides = std::any_of(guide::steps().begin(), guide::steps().end(), [](const route::Step& s) { return s.turn == route::Board; });
+      note(g.mode == route::Transit ? (rides ? "Usual waiting times, not a timetable. Check departures." : "No line is faster than walking.") : g.mode == route::Drive ? "Set it before you drive. Without traffic. Signs come first." : "From map data. Check signs, closures and conditions.");
+      auto& v = guide::steps();
+      size_t shown = 0;
+      for (size_t i = guide::nextStep(); i < v.size() && shown < 25; i++, shown++) {
+        auto h = halves(v[i].text);
+        if (i + 1 < v.size() && v[i + 1].at - v[i].at > 5) h.second += (h.second.empty() ? "Then " : ", then ") + dist(v[i + 1].at - v[i].at);
+        sign(turnIcon(v[i].turn), h.first, h.second, [] {});
+      }
+      if (guide::nextStep() + shown < v.size()) note(fmt("and %u more", (unsigned)(v.size() - guide::nextStep() - shown)));
     }
-    wideBtn(body, "New path from here", kMoss, [] { guide::again(); showMap(); });
+    wideBtn(body, "New route from here", kMoss, [] { const auto m = guide::info().mode; guide::again(m); showRouting(showGuide); });
   }
   wideBtn(body, g.arrived ? "Done" : "Stop", kRed, [] { guide::stop(); showMap(); });
 }
@@ -589,7 +648,7 @@ void showTrails() {
   page("Trails", showMenu);
   if (!mapview::route().empty()) sign(IC_MAP_OFF, "Hide shown trail", "", [] { mapview::clearRoute(); showTrails(); });
   auto t = storage::list("tracks", ".gpx"), r = storage::list("routes", ".gpx");
-  for (auto& f : r) sign(IC_ROUTE, f.name, std::string("Imported route, ") + where(f.where), [f] { showTrail(f); });
+  for (auto& f : r) sign(IC_ROUTE, f.name, std::string("Route, ") + where(f.where), [f] { showTrail(f); });
   size_t n = 0;
   for (auto& f : t) { if (n++ >= 60) break; sign(IC_TREKKING, f.name, bytes(f.size) + ", " + where(f.where), [f] { showTrail(f); }); }
   if (t.empty() && r.empty()) note("Hikes you record appear here. You can also send GPX routes from the Quester app on your laptop.");
@@ -630,6 +689,7 @@ void showTrail(const storage::FileInfo& f) {
   }
   uint32_t dur = st.end > st.start ? st.end - st.start : 0;
   note(dist(st.dist) + (dur ? "   " + hms(dur) : "") + "\n+" + height(st.up) + "   -" + height(st.down), kCream);
+  if (f.path.find("/routes/") != std::string::npos) wideBtn(body, "Follow", kMoss, [f] { if (guide::follow(f.path)) showMap(); });
   wideBtn(body, "Show on map", kBlaze, [f] { if (mapview::showRoute(f.path)) showMap(); });
   wideBtn(body, "Delete", kRed, [f] { confirm("Delete trail?", f.name + " will be gone for good.", "Delete", [f] { if (mapview::route() == f.path) mapview::clearRoute(); storage::remove(f.path); showTrails(); }, [f] { showTrail(f); }); });
 }
@@ -1173,7 +1233,7 @@ bool awake() { return screenOn; }
 
 void go(const std::string& p) {
   wake();
-  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
+  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
   else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
   else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();
   else if (p == "parks") { startSearch(true, ""); showPlaces(true); }
