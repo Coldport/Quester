@@ -174,7 +174,9 @@ static void run(char* l) {
   else if (!strcmp(c, "charge")) { uint8_t n = x > 1 ? 2 : x > 0 ? 1 : 0; if (board::setCharge(n)) { settings.charge = n; settings.save(); } else Serial.println("charge speed not set"); }
   else if (!strcmp(c, "saver")) ui::setSaver(x > 0);
   else if (!strcmp(c, "i2c")) {  // which chips answer
-    for (int i = 8; i < 0x78; i++) { board::lockBus(); bool ok = i2c_master_probe(board::i2c(), i, 20) == ESP_OK; board::unlockBus(); if (ok) Serial.printf("%02x ", i); }
+    for (int i = 8; i < 0x78; i++) {
+      if ((i == 0x28 || i == 0x29) && compass::state().present) { if (i == 0x28) Serial.print("compass "); continue; }  // an empty call upsets its program for some seconds
+      board::lockBus(); bool ok = i2c_master_probe(board::i2c(), i, 20) == ESP_OK; board::unlockBus(); if (ok) Serial.printf("%02x ", i); }
     Serial.println();
   } else if (!strcmp(c, "compass")) {
     if (*a) compass::simulate((float)x);
