@@ -86,6 +86,7 @@ void copyText(char* dst, size_t cap, std::string_view s) {
   while (n && n < s.size() && ((uint8_t)s[n] & 0xC0) == 0x80) n--;  // do not split UTF-8
   memcpy(dst, s.data(), n);
   dst[n] = 0;
+  for (char* p; (p = strstr(dst, "\xE2\x80\x93")) || (p = strstr(dst, "\xE2\x80\x94"));) { *p = '-'; memmove(p + 1, p + 3, strlen(p + 3) + 1); }  // long dashes are not in the fonts
 }
 }  // namespace
 

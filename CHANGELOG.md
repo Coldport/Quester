@@ -8,6 +8,7 @@
 - Four new themes, each with its own map drawing: Blueprint, Terminal, Arctic and Red planet.
 - The Fantasy map is drawn in pen and ink like the maps in old quest novels: hatched mountains, red lettering, inked shores and its own typefaces.
 - Themes are chosen from a list, on the device and in the laptop app.
+- Names with a long dash no longer show an empty box.
 
 ## 1.4.0
 

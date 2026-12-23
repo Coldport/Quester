@@ -278,7 +278,7 @@ void buildMap() {
   click(hudHint, showGetMaps);
 
   hudGuide = box(mapScr);
-  const int gw = ring ? 226 - wide : 290;
+  const int gw = ring ? 226 - std::min(wide, 0) : 290;
   lv_obj_set_size(hudGuide, gw, 64);
   lv_obj_align(hudGuide, LV_ALIGN_TOP_MID, 0, ring ? 102 + wide + bend : 60);
   lv_obj_set_style_radius(hudGuide, 23, 0);
@@ -1080,7 +1080,7 @@ void showSettings() {
   for (int i = 0; i < theme::Count; i++) names += std::string(i ? "\n" : "") + theme::palette(i).name;
   lv_dropdown_set_options(dd, names.c_str());
   lv_dropdown_set_selected(dd, settings.theme);
-  lv_dropdown_set_symbol(dd, IC_CHEVRON_RIGHT);
+  lv_dropdown_set_symbol(dd, nullptr);
   lv_obj_set_size(dd, 292, 46);
   lv_obj_align(dd, LV_ALIGN_BOTTOM_LEFT, 62, -6);
   lv_obj_t* dl = lv_dropdown_get_list(dd);
@@ -1095,16 +1095,19 @@ void showSettings() {
     lv_obj_set_style_shadow_width(o, 0, 0);
   }
   lv_obj_set_style_pad_ver(dd, 7, 0);
-  lv_obj_set_style_text_font(dd, &icon_s, LV_PART_INDICATOR);
-  lv_obj_set_style_text_color(dd, C(kBlaze), LV_PART_INDICATOR);
+  lv_obj_t* down = text(dd, &icon_s, kBlaze, IC_CHEVRON_RIGHT);
+  lv_obj_align(down, LV_ALIGN_RIGHT_MID, 0, 0);
+  lv_obj_set_style_transform_pivot_x(down, lv_pct(50), 0);
+  lv_obj_set_style_transform_pivot_y(down, lv_pct(50), 0);
+  lv_obj_set_style_transform_rotation(down, 900, 0);
   lv_obj_set_style_text_line_space(dl, 18, 0);
-  lv_obj_set_style_max_height(dl, 236, 0);
+  lv_obj_set_style_max_height(dl, 194, 0);
   for (auto st : {LV_STATE_CHECKED, LV_STATE_PRESSED, (lv_state_t)(LV_STATE_CHECKED | LV_STATE_PRESSED)}) {
-    lv_obj_set_style_bg_color(dl, C(kBlaze), LV_PART_SELECTED | st);
-    lv_obj_set_style_text_color(dl, C(kInk), LV_PART_SELECTED | st);
+    lv_obj_set_style_bg_color(dl, C(kBlaze), (lv_style_selector_t)LV_PART_SELECTED | (lv_style_selector_t)st);
+    lv_obj_set_style_text_color(dl, C(kInk), (lv_style_selector_t)LV_PART_SELECTED | (lv_style_selector_t)st);
   }
   lv_obj_add_event_cb(dd, [](lv_event_t* e) { settings.save(); setTheme((int)lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e))); }, LV_EVENT_VALUE_CHANGED, nullptr);
-  sign(IC_COMPASS, settings.rim ? "Compass rim on" : "Compass rim off", "Around the map, in every theme", [redo] { settings.rim = !settings.rim; rebuildMap(); redo(); });
+  sign(IC_COMPASS, settings.rim ? "Compass rim on" : "Compass rim off", "Around the map in all themes", [redo] { settings.rim = !settings.rim; rebuildMap(); redo(); });
   if (settings.rim) lv_obj_add_event_cb(slider(IC_COMPASS, "Rim thickness", theme::kRimMin, theme::kRimMax, settings.rimWidth), [](lv_event_t* e) {
     static lv_obj_t* sample = nullptr;  // the ring itself, around this page, while the finger is on the slider
     lv_event_code_t c = lv_event_get_code(e);
