@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "../../firmware/quester/src/core/dem.h"
+#include "../../firmware/quester/src/core/geo.h"
 #include "../../firmware/quester/src/core/pmtiles.h"
 #include "../../firmware/quester/src/core/render.h"
 namespace world {

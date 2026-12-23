@@ -11,6 +11,9 @@
 #include "../../firmware/quester/src/core/geo.h"
 #include "../../firmware/quester/src/core/gpx.h"
 #include "../../firmware/quester/src/core/version.h"
+#include "../../firmware/quester/src/core/trip.h"
+#include "lines.h"
+#include "planner.h"
 #include "device.h"
 #include "icons.h"
 #include "mapcanvas.h"
@@ -40,6 +43,7 @@ static world::Plan plan; static bool planning = false, planStale = false; static
 static world::Progress prog; static int phase = 0;  // 0 idle, 1 downloading, 2 sending, 3 updating over the air or cable, 4 installing by cable
 static std::shared_ptr<flash::Firmware> firmware; static std::string firmwarePath; static bool installAsk = false;
 static DevFile removeFile;
+static bool withLines = false;   // public transport lines in new maps
 static std::string trailTitle, trailInfo;
 
 static void setArea(const world::Area& a, const std::string& name) {
@@ -66,27 +70,43 @@ static void replan() {
   auto a = canvas::overlay.area; int z = high ? 15 : 14; bool r = relief;
   std::thread([=] { auto p = world::measure(a, z, r, planCancel); std::lock_guard<std::mutex> g(mx); plan = p; planning = false; }).detach();
 }
-static void sendToDevice(std::vector<std::string> f, bool sd, const std::string& name, bool temp) {
+static void sendToDevice(std::vector<std::string> f, bool sd, const std::string& name, bool temp, const std::string& extra = "") {
   uint64_t t = 0; struct stat s;
   for (auto& x : f) if (!stat(x.c_str(), &s)) t += (uint64_t)s.st_size;
   prog.done = 0; prog.total = t; prog.cancel = false; phase = 2;
-  device::sendFiles(f, sd, &prog, [=](std::string e) { if (temp) for (auto& x : f) unlink(x.c_str()); phase = 0; say(e.empty() ? name + " is on your device" : e); });
+  device::sendFiles(f, sd, &prog, [=](std::string e) { if (temp) for (auto& x : f) unlink(x.c_str()); phase = 0; if (temp && !f.empty()) rmdir(f[0].substr(0, f[0].find_last_of("/\\")).c_str()); say(e.empty() ? name + " is on your device" + extra : e); });
 }
-static void startBuild(bool sd) {
-  auto a = canvas::overlay.area; int z = high ? 15 : 14; bool r = relief;
-  std::string n = world::cleanName(mapName), base = support + "/outbox-" + std::to_string(SDL_GetTicks());
+static bool saveTo(const std::string& file, const std::function<bool(FILE*)>& fn) { FILE* f = fopen(file.c_str(), "wb"); if (!f) return false; bool ok = fn(f); return !fclose(f) && ok; }
+struct Job { world::Area area; int zoom; bool relief, map, sd; std::string name; world::Along along; bool wantLines = false; std::shared_ptr<const transit::Data> lines; std::shared_ptr<const route::Result> route; std::string title; };
+static void start(Job j) {
+  std::string n = world::cleanName(j.name), base = support + "/outbox-" + std::to_string(SDL_GetTicks());
   prog.done = 0; prog.total = 0; prog.cancel = false; phase = 1;
   std::thread([=] {
     platform::makeDir(base);
-    std::string b = base + "/" + n, e = world::build(a, z, r, n, b, prog);
-    if (!e.empty()) { rmdir(base.c_str()); phase = 0; say(e); return; }
+    std::string b = base + "/" + n, e, extra;
     std::vector<std::string> f;
-    if (r) f.push_back(b + ".qdem");  // relief first: the map only appears once it is complete
-    f.push_back(b + ".pmtiles");
-    sendToDevice(f, sd, n, true);
+    auto bail = [&] { for (auto& x : f) unlink(x.c_str()); rmdir(base.c_str()); phase = 0; say(e); };
+    auto lines = j.lines;
+    if (j.map && j.wantLines && !lines) {
+      auto d = std::make_shared<transit::Data>();
+      std::string why = lines::fetch(j.area, *d, prog.cancel);
+      if (prog.cancel) { e = "Cancelled"; return bail(); }
+      if (why.empty()) lines = d; else extra = ", without public transport: " + why;
+    }
+    if (j.map && lines && !lines->lines.empty()) { f.push_back(b + ".qtr"); if (!saveTo(f.back(), [&](FILE* o) { return lines->save(o); })) { e = "Could not write the transport file"; return bail(); } }
+    if (j.map) {
+      e = world::build(j.area, j.zoom, j.relief, n, b, prog, j.along);
+      if (!e.empty()) return bail();
+      if (j.relief) f.push_back(b + ".qdem");  // helpers first: the map only appears once it is complete
+      f.push_back(b + ".pmtiles");
+    }
+    if (j.route) { f.push_back(b + ".gpx"); if (!saveTo(f.back(), [&](FILE* o) { return trip::save(o, j.title, *j.route); })) { e = "Could not write the route"; return bail(); } }
+    sendToDevice(f, j.sd, n, true, extra);
   }).detach();
 }
-static bool showTrail(const std::string& file, const std::string& name) {
+static void startBuild(bool sd) { Job j{canvas::overlay.area, high ? 15 : 14, relief, true, sd, mapName, {}}; j.wantLines = withLines; start(j); }
+static bool showTrail
+(const std::string& file, const std::string& name) {
   FILE* f = fopen(file.c_str(), "rb");
   if (!f) return false;
   std::vector<GeoPt> v; TrackStats st; world::Area a{90, 180, -90, -180};
@@ -210,6 +230,7 @@ static void mapsTab(const DevState& s) {
     text(fText, 15, kMuted, fmt("%.1f by %.1f %s. Drag the red corners to adjust.", geo::distance((a.s + a.n) / 2, a.w, (a.s + a.n) / 2, a.e) / 1000 * k, geo::distance(a.s, a.w, a.n, a.w) / 1000 * k, imperial ? "miles" : "km"));
     if (ImGui::Checkbox("Contour lines and hill shading", &relief)) { planStale = true; planAt = 0; }
     if (ImGui::Checkbox("High detail (every small path, larger)", &high)) { planStale = true; planAt = 0; }
+    ImGui::Checkbox("Public transport lines, where there are any", &withLines);
     text(fText, 15, kMuted, "Save to");
     if (!s.sd) toSd = false;
     ImGui::BeginDisabled(!s.sd);
@@ -231,6 +252,151 @@ static void mapsTab(const DevState& s) {
     if (iconBtn(IC_TRASH, "Delete", p.x + w - 40, p.y + 11)) { removeFile = m; removeAsk = true; } else if (hit) canvas::fit(m.box);
     ImGui::SetCursorPos(after); ImGui::Dummy({0, 0});  // ImGui aborts if the cursor moves and nothing follows
     ImGui::PopID();
+  }
+}
+// ---- route ----
+static route::Mode mode = route::Walk;
+static char endText[2][120] = {"", ""}, routeName[32] = "";
+static std::vector<world::Place> endPlaces; static int endFor = -1; static bool endBusy = false; static std::string endNote;
+static bool routeMap = true, routeRelief = true;
+static uint32_t routeSeen = 0;
+static world::Plan routePlan; static bool routeMeasuring = false; static std::shared_ptr<std::atomic<bool>> routeStop;
+static world::Area routeBox;
+
+static std::string lengthText(double m) { return imperial ? (m < 160 ? fmt("%.0f ft", m * 3.281) : fmt("%.1f mi", m / 1609.34)) : m < 1000 ? fmt("%.0f m", m) : fmt("%.1f km", m / 1000); }
+static std::string timeText(double s) { int m = std::max(1, (int)(s / 60 + .5)); return m < 60 ? fmt("%d min", m) : fmt("%d h %02d min", m / 60, m % 60); }
+static canvas::Pin& pin(int i) { return i ? canvas::overlay.target : canvas::overlay.start; }
+static void replanRoute() {
+  auto &a = pin(0), &b = pin(1);
+  canvas::overlay.trail.clear(); trailTitle.clear();
+  if (a.on && b.on) planner::go(mode, {a.lat, a.lon}, {b.lat, b.lon}); else planner::clear();
+}
+static void findEnd(int i) {
+  if (endBusy || !endText[i][0]) return;
+  double a, b;
+  if (sscanf(endText[i], "%lf%*[ ,]%lf", &a, &b) == 2 && fabs(a) < 85 && fabs(b) <= 180) { pin(i) = {true, a, b}; canvas::go(a, b, 14); return replanRoute(); }
+  endBusy = true; endFor = i; endPlaces.clear(); endNote.clear();
+  std::string q = endText[i];
+  std::thread([=] { std::vector<world::Place> r; bool ok = world::search(q, r); std::lock_guard<std::mutex> g(mx); endPlaces = r; endBusy = false; endNote = !ok ? "The search service did not answer. Try again in a moment." : r.empty() ? "Nothing found. Try a shorter name." : ""; }).detach();
+}
+static const char* modeIcon(int m) { static const char* const i[] = {IC_WALK, IC_TREKKING, IC_BIKE, IC_CAR, IC_BUS}; return i[m]; }
+static const char* turnIcon(route::Turn t) {
+  switch (t) {
+    case route::SlightLeft: return IC_ARROW_UP_LEFT; case route::Left: return IC_ARROW_LEFT; case route::SharpLeft: return IC_ARROW_SHARP_TURN_LEFT; case route::SlightRight: return IC_ARROW_UP_RIGHT;
+    case route::Right: return IC_ARROW_RIGHT; case route::SharpRight: return IC_ARROW_SHARP_TURN_RIGHT; case route::Back: return IC_ARROW_BACK_UP; case route::Board: return IC_BUS; case route::Leave: return IC_MAP_PIN; case route::Arrive: return IC_FLAG; default: return IC_ARROW_UP;
+  }
+}
+static void routeReady(const DevState& s, const route::Result& r) {  // a new route arrived: show it and see what its map would take
+  world::Area a{90, 180, -90, -180};
+  { std::lock_guard<std::mutex> g(mx);
+    canvas::overlay.trail.clear();
+    for (size_t i = 0; i < r.points.size(); i++) { auto& p = r.points[i]; canvas::overlay.trail.push_back({p.lat, p.lon, i == 0}); a.s = std::min(a.s, p.lat); a.n = std::max(a.n, p.lat); a.w = std::min(a.w, p.lon); a.e = std::max(a.e, p.lon); } }
+  canvas::fit(a);
+  const double q = .008, w = q / cos(a.s * geo::kPi / 180);
+  routeBox = {a.s - q, a.w - w, a.n + q, a.e + w};
+  routeMap = std::none_of(s.maps.begin(), s.maps.end(), [&](const DevFile& m) { return m.zoom >= 14 && m.box.s <= a.s && m.box.n >= a.n && m.box.w <= a.w && m.box.e >= a.e; });
+  std::string to = endText[1][0] ? endText[1] : "Route";
+  snprintf(routeName, sizeof routeName, "%s", world::cleanName(std::string(route::name(r.mode)) + " to " + to).c_str());
+  if (r.mode == route::Drive || r.mode == route::Transit) routeRelief = false;
+}
+static void measureRoute(const route::Result& r) {
+  if (routeStop) *routeStop = true;
+  auto stop = routeStop = std::make_shared<std::atomic<bool>>(false);
+  routeMeasuring = true;
+  auto box = routeBox; int z = r.mode == route::Drive ? 14 : 15; bool rel = routeRelief; auto along = r.points;
+  std::thread([=] { auto p = world::measure(box, z, rel, *stop, along); std::lock_guard<std::mutex> g(mx); if (!*stop) { routePlan = p; routeMeasuring = false; } }).detach();
+}
+static void routeTab(const DevState& s) {
+  static const char* hint[] = {"Start: a place, address or coordinates", "Target: a place, address or coordinates"};
+  if (canvas::overlay.picked) { canvas::overlay.picked = false; int i = canvas::overlay.picking - 1; canvas::overlay.picking = 0; if (i >= 0) { snprintf(endText[i], sizeof endText[i], "Point on the map"); replanRoute(); } }
+  std::vector<world::Place> hits; std::string note; bool busy;
+  { std::lock_guard<std::mutex> g(mx); hits = endPlaces; note = endNote; busy = endBusy; }
+  for (int i = 0; i < 2; i++) {
+    ImGui::PushID(i);
+    float w = ImGui::GetContentRegionAvail().x;
+    if (field("##end", hint[i], endText[i], sizeof endText[i], w - 92)) findEnd(i);
+    ImGui::SameLine();
+    if (button(nullptr, "Search", {84, 36}, kWood, !busy)) findEnd(i);
+    float half = (w - 8) / 2; const bool picking = canvas::overlay.picking == i + 1;
+    if (button(IC_MAP_PIN, picking ? "Click the map" : "Pick on map", {half, 32}, picking ? kBlaze : kWood)) canvas::overlay.picking = picking ? 0 : i + 1;
+    ImGui::SameLine(0, 8);
+    if (i == 0) { if (button(IC_CURRENT_LOCATION, "Device position", {half, 32}, kWood, s.fix)) { pin(0) = {true, s.lat, s.lon}; snprintf(endText[0], sizeof endText[0], "Device position"); replanRoute(); } }
+    else if (button(IC_ARROWS_EXCHANGE, "Swap", {half, 32}, kWood, pin(0).on || pin(1).on)) { std::swap(pin(0), pin(1)); std::swap(endText[0], endText[1]); replanRoute(); }
+    if (endFor == i && busy) text(fText, 15, kMuted, "Searching...");
+    if (endFor == i && !note.empty()) text(fText, 15, kMuted, note);
+    if (endFor == i && !hits.empty()) {
+      ImGui::BeginChild("hits", {0, std::min(240.f, hits.size() * 60.f)});
+      for (size_t k = 0; k < hits.size(); k++) {
+        ImGui::PushID((int)k);
+        if (sign(IC_MAP_PIN, hits[k].name, hits[k].detail)) {
+          pin(i) = {true, hits[k].lat, hits[k].lon}; snprintf(endText[i], sizeof endText[i], "%s", hits[k].name.c_str());
+          canvas::go(hits[k].lat, hits[k].lon, 14);
+          { std::lock_guard<std::mutex> g(mx); endPlaces.clear(); }
+          replanRoute();
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndChild();
+    }
+    ImGui::PopID();
+    ImGui::Dummy({0, 2});
+  }
+  float w = ImGui::GetContentRegionAvail().x, each = (w - 4 * 6) / 5;
+  for (int m = 0; m < route::Modes; m++) {
+    if (m) ImGui::SameLine(0, 6);
+    ImGui::PushID(m);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool hit = ImGui::InvisibleButton("mode", {each, 56}), hov = ImGui::IsItemHovered(), on = mode == m;
+    auto* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(p, {p.x + each, p.y + 56}, on ? kMoss : hov ? IM_COL32(96, 63, 38, 255) : kWood, 9);
+    d->AddRect(p, {p.x + each, p.y + 56}, on ? kBlaze : kEdge, 9, 1.5f);
+    ImVec2 q = fText->CalcTextSizeA(14, 1e4f, 0, route::name((route::Mode)m));
+    d->AddText(fIcon, 24, {p.x + each / 2 - 12, p.y + 7}, on ? kCream : kBlaze, modeIcon(m)); d->AddText(fText, 14, {p.x + (each - q.x) / 2, p.y + 34}, kCream, route::name((route::Mode)m));
+    if (hit && !on) { mode = (route::Mode)m; replanRoute(); }
+    ImGui::PopID();
+  }
+  auto st = planner::state();
+  if (st.busy) { text(fBold, 18, kBlaze, fmt("Finding the way, %d%%", st.percent)); if (mode == route::Transit && !st.percent) text(fText, 15, kMuted, "Fetching the lines in this area. The service is shared and can take a minute."); if (button(IC_X, "Stop", {-1, 34})) planner::clear(); return; }
+  if (!st.error.empty()) { text(fText, 16, IM_COL32(255, 150, 120, 255), st.error); if (button(IC_REFRESH, "Try again", {-1, 36})) replanRoute(); return; }
+  if (!st.route) { if (!pin(0).on || !pin(1).on) text(fText, 15, kMuted, "Choose a start and a target. The route can go to your device with a map of everything along it."); return; }
+  const route::Result& r = *st.route;
+  static bool measuredRelief = false; static uint32_t measured = 0;
+  if (routeSeen != st.version) { routeSeen = st.version; routeReady(s, r); }
+  if (routeMap && (measured != st.version || measuredRelief != routeRelief)) { measured = st.version; measuredRelief = routeRelief; measureRoute(r); }
+  heading((timeText(r.seconds) + ", " + lengthText(r.meters)).c_str());
+  if (!r.found) text(fText, 15, IM_COL32(255, 150, 120, 255), std::string("No ") + (mode == route::Drive ? "drivable road" : "way") + " between these points on the map. The line only shows the direction.");
+  else {
+    if (r.up > 0) text(fText, 15, kMuted, imperial ? fmt("%.0f ft up, %.0f ft down", r.up * 3.281, r.down * 3.281) : fmt("%.0f m up, %.0f m down", r.up, r.down));
+    if (r.offPath > 150) text(fText, 15, IM_COL32(255, 150, 120, 255), lengthText(r.offPath) + " of it is away from any mapped way.");
+    bool rides = std::any_of(r.steps.begin(), r.steps.end(), [](const route::Step& q) { return q.turn == route::Board; });
+    text(fText, 14, kMuted, mode == route::Transit ? (rides ? "Usual waiting times, not a timetable. Check departures before you go." : "No line here is faster than walking.") : mode == route::Drive ? "Without traffic. Turn bans are not in the map: follow the signs." : "From map data. Check signs, closures and conditions.");
+  }
+  field("##rname", "Route name", routeName, sizeof routeName, -1);
+  ImGui::Checkbox("Include the map along the way", &routeMap);
+  if (routeMap) ImGui::Checkbox("Contour lines and hill shading##r", &routeRelief);
+  world::Plan P; bool pb; { std::lock_guard<std::mutex> g(mx); P = routePlan; pb = routeMeasuring; }
+  if (!s.sd) toSd = false;
+  bool lines = routeMap && st.lines && !st.lines->lines.empty(), oldFw = s.link && (s.fw.empty() || flash::compare(s.fw, "1.2.0") < 0);
+  const uint64_t need = routeMap ? P.bytes + 65536 : 65536;
+  const bool ready = !routeMap || (!pb && P.error.empty()), fits = need < (toSd ? s.sdFree : s.intFree);
+  if (routeMap) text(fText, 15, P.error.empty() || pb ? kMuted : IM_COL32(255, 150, 120, 255), pb ? "Measuring the map..." : !P.error.empty() ? P.error : "Map size " + bytes(P.bytes) + (toSd ? ", to the SD card" : ", to internal storage") + (s.link && !fits ? ": does not fit there" : ""));
+  if (oldFw) text(fText, 15, IM_COL32(255, 150, 120, 255), "Your device needs the new software first. See the Device tab.");
+  auto taken = [&](const std::string& n) { for (auto* l : {&s.maps, &s.trails}) for (auto& f : *l) if (f.name == n) return true; return false; };
+  if (!phase && button(IC_DEVICE_MOBILE, s.link ? "Send to device" : "Connect the device to send", {-1, 46}, kBlaze, s.link && ready && fits && !oldFw && routeName[0])) {
+    std::string n = world::cleanName(routeName), base = n;
+    for (int k = 2; taken(n) && k < 99; k++) n = base.substr(0, 24) + " " + std::to_string(k);
+    Job j{routeBox, mode == route::Drive ? 14 : 15, routeRelief, routeMap, toSd, n, r.points};
+    j.route = st.route; j.title = n; if (lines) j.lines = st.lines;
+    start(j);
+  }
+  heading("Directions");
+  auto* d = ImGui::GetWindowDrawList();
+  for (size_t i = 0; i < r.steps.size(); i++) {
+    auto& q = r.steps[i];
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    d->AddText(fIcon, 20, {p.x, p.y + 1}, kBlaze, turnIcon(q.turn));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 30);
+    ImGui::BeginGroup(); text(fText, 16, kCream, q.text); if (i + 1 < r.steps.size() && r.steps[i + 1].at - q.at > 5) text(fText, 14, kMuted, lengthText(r.steps[i + 1].at - q.at)); ImGui::EndGroup();
   }
 }
 static void SDLCALL onOpen(void*, const char* const* f, int) { if (f) for (; *f; f++) { sendPath(*f); break; } }
@@ -430,7 +596,7 @@ int main(int, char**) {
   int frames = 0;
   while (run) {
     SDL_Event e;
-    bool idle = !phase && !canvas::loading() && !searching && !planning && !planStale;
+    bool idle = !phase && !planner::state().busy && !endBusy && !routeMeasuring && !canvas::loading() && !searching && !planning && !planStale;
     if (idle && !shot) { if (SDL_WaitEventTimeout(&e, 100)) SDL_PushEvent(&e); }
     while (SDL_PollEvent(&e)) { ImGui_ImplSDL3_ProcessEvent(&e); if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) run = false; if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) sendPath(e.drop.data); }
     ImGui_ImplSDLRenderer3_NewFrame(); ImGui_ImplSDL3_NewFrame(); ImGui::NewFrame();
@@ -457,13 +623,14 @@ int main(int, char**) {
     header(side);
     ImGui::SetCursorPosY(110);
     deviceBar(s);
-    static const char *names[] = {"Maps", "Look", "Trails", "Device"}, *icons[] = {IC_MAP_2, IC_STACK_2, IC_ROUTE, IC_SETTINGS};
-    for (int i = 0; i < 4; i++) { if (i % 2) ImGui::SameLine(0, 6); if (button(icons[i], names[i], {(side - 42) / 2, 36}, tab == i ? kMoss : kWood)) tab = i; }
+    static const char *names[] = {"Maps", "Route", "Trails", "Look", "Device"}, *icons[] = {IC_MAP_2, IC_NAVIGATION, IC_ROUTE, IC_STACK_2, IC_SETTINGS};
+    static const int order[] = {0, 4, 2, 1, 3};  // button to tab
+    for (int i = 0; i < 5; i++) { const int per = i < 3 ? 3 : 2; if (i % 3) ImGui::SameLine(0, 6); if (button(icons[i], names[i], {(side - 36 - (per - 1) * 6) / per, 36}, tab == order[i] ? kMoss : kWood)) { tab = order[i]; canvas::overlay.picking = 0; } }
     float foot = phase ? 84 : 0;
     ImGui::PushID(tab);
     ImGui::BeginChild("body", {0, ImGui::GetContentRegionAvail().y - foot}, ImGuiChildFlags_NavFlattened);
     takePairing();
-    if (tab == 0) mapsTab(s); else if (tab == 1) lookTab(s); else if (tab == 2) trailsTab(s); else deviceTab(s);
+    if (tab == 0) mapsTab(s); else if (tab == 1) lookTab(s); else if (tab == 2) trailsTab(s); else if (tab == 4) routeTab(s); else deviceTab(s);
     ImGui::EndChild();
     ImGui::PopID();
     if (phase) {
@@ -511,10 +678,11 @@ int main(int, char**) {
       if (frames == 3) if (const char* q = getenv("QUESTER_QUERY")) { if (strcmp(q, "parks")) snprintf(query, sizeof query, "%s", q); doSearch(!strcmp(q, "parks")); }
       if (getenv("QUESTER_PICK") && !searching && !places.empty() && !haveArea) { auto p = places[0]; setArea(p.box, p.name); canvas::fit(p.box); std::lock_guard<std::mutex> g(mx); places.clear(); }
       if (frames == 3) if (const char* q = getenv("QUESTER_AREA")) { world::Area a; char n[64] = ""; if (sscanf(q, "%lf,%lf,%lf,%lf,%63[^\n]", &a.s, &a.w, &a.n, &a.e, n) == 5) { high = true; setArea(a, n); canvas::fit(a); } }
+      if (frames == 3) if (const char* q = getenv("QUESTER_ROUTE")) { int m; double v[4]; if (sscanf(q, "%d,%lf,%lf,%lf,%lf", &m, v, v + 1, v + 2, v + 3) == 5) { mode = (route::Mode)m; pin(0) = {true, v[0], v[1]}; pin(1) = {true, v[2], v[3]}; snprintf(endText[0], 120, "Start point"); snprintf(endText[1], 120, "Target point"); replanRoute(); } }
       static int sent = 0;
       if (const char* q = getenv("QUESTER_UPDATE")) if (!sent && (s.link || s.board) && frames > 30) { sent = 1; startUpdate(!strcmp(q, "cable")); }
       if (getenv("QUESTER_SEND") && !sent && haveArea && s.link && !planning && !planStale && plan.bytes && plan.error.empty()) { sent = 1; startBuild(!strcmp(getenv("QUESTER_SEND"), "sd")); }
-      bool settled = frames > 60 && (!getenv("QUESTER_DEVICE") || (s.link && frames > 240)) && !canvas::loading() && !searching && !planning && !planStale && !phase && ((!getenv("QUESTER_SEND") && !getenv("QUESTER_UPDATE")) || (sent && ++sent > 200));
+      bool settled = frames > 60 && !planner::state().busy && !routeMeasuring && (!getenv("QUESTER_DEVICE") || (s.link && frames > 240)) && !canvas::loading() && !searching && !planning && !planStale && !phase && ((!getenv("QUESTER_SEND") && !getenv("QUESTER_UPDATE")) || (sent && ++sent > 200));
       if (settled || SDL_GetTicks() > (getenv("QUESTER_SEND") || getenv("QUESTER_UPDATE") ? 540000u : 45000u)) { SDL_Surface* f = SDL_RenderReadPixels(ren, nullptr); if (f) SDL_SaveBMP(f, shot); printf("shot after %d ms settled=%d\n", (int)SDL_GetTicks(), settled); { std::lock_guard<std::mutex> g(mx); printf("message: %s\n", toast.c_str()); fflush(stdout); } run = false; }
       frames++;
     }
