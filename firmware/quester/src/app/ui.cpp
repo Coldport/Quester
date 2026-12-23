@@ -16,6 +16,7 @@
 #include "../hal/storage.h"
 #include "console.h"
 #include "download.h"
+#include "guide.h"
 #include "maps.h"
 #include "mapview.h"
 #include "net.h"
@@ -31,13 +32,13 @@ std::atomic<int> themeWanted{-1}, layersWanted{-1};
 using Fn = std::function<void()>;
 lv_color_t C(uint32_t c) { return lv_color_hex(c); }
 
-lv_obj_t *mapScr, *hudTime, *hudGps, *hudBat, *hudPill, *hudRec, *hudFollow, *hudScale, *hudScaleBar, *hudHint, *body;
+lv_obj_t *mapScr, *hudTime, *hudGps, *hudBat, *hudPill, *hudRec, *hudFollow, *hudScale, *hudScaleBar, *hudHint, *hudGuide, *hudGuideText, *body;
 Fn pageTick;
 lv_image_dsc_t scene{};
 board::Power power;
 
 void showMap(); void showMenu(); void showHike(); void showTrails(); void showTrail(const storage::FileInfo& f); void showGetMaps();
-void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos();
+void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide();
 void showKeyboard(const char* title, const std::string& text, bool secret, std::function<void(std::string)> ok, Fn back);
 
 // ---------- helpers ----------
@@ -254,6 +255,20 @@ void buildMap() {
   lv_obj_align(text(hudHint, &font_m, kBlaze, "Get maps"), LV_ALIGN_BOTTOM_MID, 0, -12);
   lv_obj_add_flag(hudHint, LV_OBJ_FLAG_HIDDEN);
   click(hudHint, showGetMaps);
+
+  hudGuide = box(mapScr);
+  lv_obj_set_size(hudGuide, ring ? 210 : 262, 46);
+  lv_obj_align(hudGuide, LV_ALIGN_TOP_MID, 0, ring ? 102 : 60);
+  lv_obj_set_style_radius(hudGuide, 23, 0);
+  lv_obj_set_style_bg_color(hudGuide, C(0x1273E6), 0);
+  lv_obj_set_style_bg_opa(hudGuide, 245, 0);
+  lv_obj_align(text(hudGuide, &icon_s, 0xFFFFFF, IC_FLAG), LV_ALIGN_LEFT_MID, 14, 0);
+  hudGuideText = text(hudGuide, &font_s, 0xFFFFFF, "");
+  lv_obj_set_size(hudGuideText, (ring ? 210 : 262) - 58, 24);
+  lv_label_set_long_mode(hudGuideText, LV_LABEL_LONG_DOT);
+  lv_obj_align(hudGuideText, LV_ALIGN_LEFT_MID, 42, 0);
+  lv_obj_add_flag(hudGuide, LV_OBJ_FLAG_HIDDEN);
+  click(hudGuide, showGuide);
 }
 void updateMap() {
   Fix f = gps::last();
@@ -282,6 +297,9 @@ void updateMap() {
   lv_obj_align(hudScaleBar, LV_ALIGN_BOTTOM_MID, 0, -82 - in);
   lv_obj_align(hudScale, LV_ALIGN_BOTTOM_MID, 0, -92 - in);
   (mapview::coveredHere() ? lv_obj_add_flag : lv_obj_remove_flag)(hudHint, LV_OBJ_FLAG_HIDDEN);
+  auto gd = guide::info();
+  (gd.active ? lv_obj_remove_flag : lv_obj_add_flag)(hudGuide, LV_OBJ_FLAG_HIDDEN);
+  if (gd.active) lv_label_set_text(hudGuideText, (gd.arrived ? "Arrived: " + gd.name : dist(gd.left) + "  " + gd.name).c_str());
 }
 void showMap() { pageTick = updateMap; load(mapScr); mapview::setZoom(mapview::zoom()); updateMap(); }
 
@@ -307,21 +325,96 @@ void showMenu() {
     lv_obj_align(text(b, &font_s, kCream, items[i].name), LV_ALIGN_CENTER, 0, 24);
     click(b, items[i].f);
   }
-  lv_obj_t* t = text(s, &font_l, kCream, "");
-  lv_obj_t* d = text(s, &font_s, kMuted, "");
-  lv_obj_set_style_text_align(d, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_t* fb = box(s);
+  lv_obj_set_size(fb, 132, 132);
+  lv_obj_set_style_radius(fb, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(fb, C(kBlaze), 0);
+  lv_obj_set_style_bg_opa(fb, 255, 0);
+  lv_obj_set_style_bg_color(fb, C(kWoodLit), LV_STATE_PRESSED);
+  lv_obj_center(fb);
+  lv_obj_align(text(fb, &icon_m, kInk, IC_SEARCH), LV_ALIGN_CENTER, 0, -18);
+  lv_obj_align(text(fb, &font_m, kInk, "Find"), LV_ALIGN_CENTER, 0, 24);
+  click(fb, showFind);
+  lv_obj_t* t = text(s, &font_m, kCream, "");
   lv_obj_t* bt = theme::battery(s);
-  lv_obj_align(bt, LV_ALIGN_CENTER, 0, 10);
-  pageTick = [t, d, bt] {
+  lv_obj_align(bt, LV_ALIGN_CENTER, 0, 88);
+  pageTick = [t, bt] {
     lv_label_set_text(t, clockText().c_str());
-    Fix f = gps::last();
     lv_obj_invalidate(bt);
-    lv_label_set_text(d, (f.valid ? height(f.alt) : fmt("%d satellites", f.inView)).c_str());
-    lv_obj_align(t, LV_ALIGN_CENTER, 0, -26);
-    lv_obj_align(d, LV_ALIGN_CENTER, 0, 42);
+    lv_obj_align(t, LV_ALIGN_CENTER, 0, -88);
   };
   load(s);
   pageTick();
+}
+
+// ---------- find a place nearby ----------
+struct KindLook { nearby::Kind k; const char *icon, *name, *sub; };
+const KindLook kKinds[] = {{nearby::Water, IC_DROPLET, "Water", "Taps, springs, streams, lakes"}, {nearby::Trails, IC_TREKKING, "Trails", "Paths and tracks"},
+                           {nearby::Roads, IC_ROUTE, "Roads", ""}, {nearby::Towns, IC_HOME, "Towns", "Villages and neighbourhoods too"},
+                           {nearby::Shelter, IC_TENT, "Shelter", "Huts, campsites, places to stay"}, {nearby::Food, IC_CAMPFIRE, "Food", "Shops, cafes, restaurants"},
+                           {nearby::Medical, IC_PLUS, "Help", "Medical, rangers, police, fire"}, {nearby::Toilets, IC_TOILET_PAPER, "Toilets", ""},
+                           {nearby::Parking, IC_PARKING, "Parking", "And trailheads"}, {nearby::Transit, IC_TRAIN, "Transit", "Trains, buses, ferries"},
+                           {nearby::Parks, IC_TREES, "Parks", ""}, {nearby::Peaks, IC_MOUNTAIN, "Peaks", ""}, {nearby::Views, IC_EYE, "Views", "Viewpoints and waterfalls"}};
+void showFind() {
+  page("Find", [] { guide::cancel(); showMenu(); });
+  auto g = guide::info();
+  if (g.active) sign(IC_FLAG, g.name, "Path on the map now", showGuide);
+  for (auto& k : kKinds) { auto kind = k.k; sign(k.icon, k.name, k.sub, [kind] { guide::search(kind); showNear(kind); }); }
+}
+void showRouting(nearby::Kind k) {
+  lv_obj_t* s = blank();
+  lv_obj_align(text(s, &font_m, kCream, "Finding a path"), LV_ALIGN_CENTER, 0, -84);
+  lv_obj_t* n = text(s, &font_l, kBlaze, "0%");
+  lv_obj_align(roundBtn(s, 76, IC_X, kWood, kCream, [k] { guide::cancel(); showNear(k); }), LV_ALIGN_CENTER, 0, 110);
+  pageTick = [n] {
+    int p = guide::routing();
+    if (p < 0) return showMap();
+    lv_label_set_text(n, fmt("%d%%", p).c_str());
+    lv_obj_align(n, LV_ALIGN_CENTER, 0, -14);
+    lv_display_trigger_activity(nullptr);
+  };
+  load(s);
+  pageTick();
+}
+void showNear(nearby::Kind k) {
+  const KindLook* look = kKinds;
+  for (auto& q : kKinds) if (q.k == k) look = &q;
+  page(look->name, [] { guide::cancel(); showFind(); });
+  static uint32_t shown;
+  static bool was;
+  shown = guide::version() - 1;
+  was = true;
+  pageTick = [k, look] {
+    const bool busy = guide::searching();
+    if (busy) lv_display_trigger_activity(nullptr);
+    if (shown == guide::version() && busy == was) return;
+    if (shown != guide::version() && busy && lv_obj_get_scroll_y(body) > 10) return;  // do not move the list under a finger
+    shown = guide::version(); was = busy;
+    lv_obj_clean(body);
+    auto v = guide::results();
+    if (busy) note(v.empty() ? "Looking on your maps..." : "Still looking further out...", kBlaze);
+    if (!guide::fromGps()) note("No GPS position yet. Distances are from the middle of the map.");
+    if (v.empty() && !busy) note("None found on the maps around you. A larger map may show some.", kCream);
+    for (auto& p : v) sign(look->icon, p.name, dist(p.dist) + " " + nearby::direction(p.bearing) + (p.name == p.what ? "" : "  " + p.what), [p, k] { guide::go(p); showRouting(k); });
+    if (k == nearby::Water && !v.empty()) note("Streams and springs may be dry. Treat their water before you drink it.");
+  };
+  pageTick();
+}
+void showGuide() {
+  auto g = guide::info();
+  page(g.arrived ? "Arrived" : "On the way", showMap);
+  note(g.name, kCream);
+  if (!g.arrived) {
+    int min = std::max(1, (int)(g.left / 75));  // 4.5 km/h on the flat
+    note(dist(g.left) + " to go" + (g.mapped ? ", about " + (min < 60 ? fmt("%d min", min) : fmt("%d h %02d min", min / 60, min % 60)) + " on flat ground" : ", straight line"), kBlaze);
+    if (!g.mapped) note("Your maps show no walkable way there. The broken line is only the direction.");
+    else {
+      if (g.offPath > 150) note(dist(g.offPath) + " of it is away from any mapped path.", kRed);
+      note("From map data. Check signs, closures and conditions.");
+    }
+    wideBtn(body, "New path from here", kMoss, [] { guide::again(); showMap(); });
+  }
+  wideBtn(body, g.arrived ? "Done" : "Stop", kRed, [] { guide::stop(); showMap(); });
 }
 
 // ---------- hike ----------
@@ -1059,6 +1152,7 @@ void loop() {
     lv_display_trigger_activity(nullptr);
   } else if (busy) { lv_obj_delete(busy); busy = busyText = nullptr; }
   if (now - lastTick > 300) { lastTick = now; if (pageTick) { Fn f = pageTick; f(); } }
+  guide::loop();
   mapview::tick();
   uint32_t wait = lv_timer_handler();
   if (swipe != Swipe::None) {
@@ -1079,7 +1173,7 @@ bool awake() { return screenOn; }
 
 void go(const std::string& p) {
   wake();
-  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
+  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
   else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
   else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();
   else if (p == "parks") { startSearch(true, ""); showPlaces(true); }

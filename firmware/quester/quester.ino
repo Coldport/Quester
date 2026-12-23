@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include "src/app/api.h"
 #include "src/app/console.h"
+#include "src/app/guide.h"
 #include "src/app/maps.h"
 #include "src/app/net.h"
 #include "src/app/ota.h"
@@ -35,7 +36,7 @@ static void onFix(const Fix& f) {
 
 void setup() {
   // Internal memory is scarce once Wi-Fi is on: small objects and TLS buffers go to PSRAM.
-  heap_caps_malloc_extmem_enable(128);
+  heap_caps_malloc_extmem_enable(64);
   mbedtls_platform_set_calloc_free([](size_t n, size_t s) { return heap_caps_calloc_prefer(n, s, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_INTERNAL); }, heap_caps_free);
   Serial.setTxTimeoutMs(50);
   Serial.setRxBufferSize(16384);
@@ -51,6 +52,7 @@ void setup() {
   uiReady = false;
 #endif
   if (!uiReady) Serial.println("ui init failed");
+  if (!guide::begin()) Serial.println("guide init failed");
   gps::begin(onFix);
   net::begin();
   // If the main loop ever stops for 20 s, restart; recorder::begin() then continues from the saved hike.

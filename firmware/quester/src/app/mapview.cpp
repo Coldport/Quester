@@ -44,10 +44,10 @@ double cx = 0, cy = 0;  // world [0,1)
 int z = 14;
 bool following = true;
 std::vector<Placed> placed;
-std::vector<recorder::MapPt> live, routePts;
+std::vector<recorder::MapPt> live, routePts, pathPts;
 std::string routePath;
 uint32_t liveVer = 0;
-std::vector<std::vector<lv_point_t>> liveLine, routeLine;
+std::vector<std::vector<lv_point_t>> liveLine, routeLine, pathLine;
 bool dirty = true, relabel = true;
 double drawnX = -1, drawnY = -1;
 
@@ -240,6 +240,8 @@ void onDraw(lv_event_t* e) {
   int dx = (int)std::lround((drawnX - cx) * scalePx()), dy = (int)std::lround((drawnY - cy) * scalePx());
   drawLines(layer, routeLine, darkMap(opts) ? 0x0E130F : 0xFFFFFF, 10, dx, dy);
   drawLines(layer, routeLine, labelColors(opts).route, 6, dx, dy);
+  drawLines(layer, pathLine, darkMap(opts) ? 0x0E130F : 0xFFFFFF, 12, dx, dy);
+  drawLines(layer, pathLine, 0x1273E6, 7, dx, dy);
   drawLines(layer, liveLine, darkMap(opts) ? 0x0E130F : 0xFFFFFF, 10, dx, dy);
   drawLines(layer, liveLine, labelColors(opts).live, 6, dx, dy);
 
@@ -250,6 +252,18 @@ void onDraw(lv_event_t* e) {
     Look lk = look(p.l.kind);
     if (lk.icon) drawText(layer, lk.icon, &icon_s, lk.color, halo, X - 14, Y - 12, 28, 24);
     if (p.l.text[0]) drawText(layer, p.l.text, lk.font, lk.color, halo, X - p.w / 2 - 2, Y + (lk.icon ? 11 : -p.h / 2), p.w + 4, p.h);
+  }
+
+  if (!pathPts.empty()) {  // the goal
+    int X = (int)(pathPts.back().x / 4294967296.0 * scalePx() - ox), Y = (int)(pathPts.back().y / 4294967296.0 * scalePx() - oy);
+    if (X > -40 && X < 506 && Y > -40 && Y < 506) {
+      lv_draw_rect_dsc_t r;
+      lv_draw_rect_dsc_init(&r);
+      r.radius = LV_RADIUS_CIRCLE; r.bg_color = lv_color_hex(0x1273E6); r.border_color = lv_color_white(); r.border_width = 3;
+      lv_area_t a{X - 20, Y - 20, X + 20, Y + 20};
+      lv_draw_rect(layer, &r, &a);
+      drawText(layer, IC_FLAG, &icon_s, 0xFFFFFF, 0x1273E6, X - 14, Y - 12, 28, 24);
+    }
   }
 
   Fix f = gps::last();
@@ -390,6 +404,7 @@ void tick() {
   }
   project(live, liveLine);
   project(routePts, routeLine);
+  project(pathPts, pathLine);
   drawnX = cx; drawnY = cy;
   lv_obj_invalidate(obj);
 }
@@ -415,6 +430,16 @@ bool coveredHere() {
   Slot* s = find(z, (uint32_t)(cx * n), (uint32_t)(cy * n));
   return !s || s->covered;
 }
+static void fitTo(double la0, double lo0, double la1, double lo1, int w = 340, int h = 340, int down = 0) {  // into w by h pixels, moved down
+  following = false;
+  auto a = geo::toWorld(la1, lo0), b = geo::toWorld(la0, lo1);
+  cx = (a.x + b.x) / 2; cy = (a.y + b.y) / 2;
+  int fit = kMaxZ - 1;
+  while (fit > kMinZ && ((b.x - a.x) * 256 * (1 << fit) > w || (b.y - a.y) * 256 * (1 << fit) > h)) fit--;
+  setZoom(fit);
+  cy = std::min(std::max(cy - down / scalePx(), 0.0), 0.999999);
+  dirty = relabel = true;
+}
 bool showRoute(const std::string& p) {
   FILE* f = fopen(p.c_str(), "rb");
   if (!f) return false;
@@ -430,16 +455,28 @@ bool showRoute(const std::string& p) {
   if (v.empty()) return false;
   routePts.swap(v);
   routePath = p;
-  following = false;
-  auto a = geo::toWorld(la1, lo0), b = geo::toWorld(la0, lo1);
-  cx = (a.x + b.x) / 2; cy = (a.y + b.y) / 2;
-  double span = std::max(b.x - a.x, b.y - a.y);
-  int fit = kMaxZ - 1;
-  while (fit > kMinZ && span * 256 * (1 << fit) > 340) fit--;
-  setZoom(fit);
-  dirty = relabel = true;
+  fitTo(la0, lo0, la1, lo1);
   return true;
 }
+void showPath(const std::vector<geo::LatLon>& p, bool straight, bool fit) {
+  pathPts.clear();
+  double la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+  auto put = [](geo::World w, bool gap) { pathPts.push_back({(uint32_t)(w.x * 4294967296.0), (uint32_t)(w.y * 4294967296.0), gap}); };
+  for (size_t i = 0; i < p.size(); i++) {
+    la0 = std::min(la0, p[i].lat); la1 = std::max(la1, p[i].lat); lo0 = std::min(lo0, p[i].lon); lo1 = std::max(lo1, p[i].lon);
+    auto w = geo::toWorld(p[i].lat, p[i].lon);
+    if (i) {  // long pieces are split, because only lines with both ends near the screen are drawn
+      auto v = geo::toWorld(p[i - 1].lat, p[i - 1].lon);
+      int n = std::min(600, 1 + (int)(geo::distance(p[i - 1].lat, p[i - 1].lon, p[i].lat, p[i].lon) / 60));
+      if (straight) n = std::max(n | 1, 21);
+      for (int k = 1; k < n; k++) put({v.x + (w.x - v.x) * k / n, v.y + (w.y - v.y) * k / n}, straight && !(k & 1));
+    }
+    put(w, !i);
+  }
+  if (fit && !p.empty()) fitTo(la0, lo0, la1, lo1, 270, 210, 18);  // clear of the buttons and the bar on top
+  dirty = true;
+}
+void clearPath() { pathPts.clear(); dirty = true; }
 void clearRoute() { routePts.clear(); routePath.clear(); dirty = true; }
 std::string route() { return routePath; }
 float metersPerPx() { double a, b; center(a, b); return geo::metersPerPixel(a, z); }

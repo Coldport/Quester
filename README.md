@@ -28,6 +28,7 @@ The firmware file can also be written at address 0 with esptool. That way erases
 ## Use
 
 - Swipe up from the bottom for the main screen, down from the top to turn the display off. Touch wakes it.
+- **Find**, in the middle of the main screen, lists the closest water, trails, roads, towns, shelter and more, and draws a path to the one you choose. It works offline, from the maps on the device. Tap the blue bar on the map to stop.
 - Five themes, each with its own map drawing: Trail sign, Compass, Street racer, Vice coast, Fantasy map. The app's Look tab picks the theme and what the map shows.
 - The SOS screen shows your position, and can flash the screen and sound SOS. **It cannot call for help.**
 - Voice notes record and play back on the device.
