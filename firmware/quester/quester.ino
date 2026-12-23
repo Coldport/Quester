@@ -56,7 +56,7 @@ void setup() {
   if (!uiReady) Serial.println("ui init failed");
   if (!guide::begin()) Serial.println("guide init failed");
   gps::begin(onFix);
-  compass::begin(nullptr, false);
+  compass::begin(settings.compassSaved ? settings.compassCal : nullptr, settings.compassDown);
   net::begin();
   // If the main loop ever stops for 20 s, restart; recorder::begin() then continues from the saved hike.
   esp_task_wdt_config_t wd = {.timeout_ms = 20000, .idle_core_mask = 0, .trigger_panic = true};

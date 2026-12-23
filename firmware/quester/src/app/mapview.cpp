@@ -41,6 +41,8 @@ Perf pf{};
 TileRenderer renderer;
 
 lv_obj_t* obj = nullptr;
+bool hdgKnown = false;
+float hdg = 0;
 double cx = 0, cy = 0;  // world [0,1)
 int z = 14;
 bool following = true;
@@ -290,8 +292,9 @@ void onDraw(lv_event_t* e) {
         lv_area_t a{px - acc, py - acc, px + acc, py + acc};
         lv_draw_rect(layer, &r, &a);
       }
-      if (f.valid && f.speed > 0.7f) {
-        float t = f.course * (float)M_PI / 180;
+      const bool moving = f.valid && f.speed > 0.7f, gpsWay = moving && (!hdgKnown || f.speed > 3);  // satellites know best at speed, and in a car
+      if (gpsWay || hdgKnown) {
+        float t = (gpsWay ? f.course : hdg) * (float)M_PI / 180;
         auto tri = [&](float s, uint32_t col) {
           lv_draw_triangle_dsc_t d;
           lv_draw_triangle_dsc_init(&d);
@@ -376,6 +379,18 @@ lv_obj_t* create(lv_obj_t* parent) {
   lv_obj_add_event_cb(obj, onDraw, LV_EVENT_DRAW_MAIN, nullptr);
   lv_obj_add_event_cb(obj, onPress, LV_EVENT_ALL, nullptr);
   return obj;
+}
+
+void setHeading(bool known, float d) {
+  if (known == hdgKnown && fabsf(remainderf(d - hdg, 360)) < 2) return;
+  hdgKnown = known; hdg = d;
+  Fix f = gps::last();
+  if (!obj || lv_obj_get_screen(obj) != lv_screen_active() || (f.lat == 0 && f.lon == 0)) return;
+  auto w = geo::toWorld(f.lat, f.lon);
+  double X = (w.x - cx) * scalePx() + kHalf, Y = (w.y - cy) * scalePx() + kHalf;
+  if (X < -40 || Y < -40 || X > 506 || Y > 506) return;
+  lv_area_t a{(int)X - 34, (int)Y - 34, (int)X + 34, (int)Y + 34};
+  lv_obj_invalidate_area(obj, &a);
 }
 
 void tick() {

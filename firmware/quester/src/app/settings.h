@@ -17,6 +17,10 @@ struct Settings {
   uint8_t theme = 0;          // theme::Id
   uint16_t hide = 0;          // Show bits in core/render.h that are off
   uint8_t travel = 0;         // route::Mode last used
+  int16_t compassOffset = 0;  // degrees added to the compass, on top of the magnetic correction
+  bool compassDown = false;   // sensor fitted with its parts facing away from the screen
+  bool compassSaved = false;
+  uint8_t compassCal[22] = {};
   uint32_t pin = 0;           // access code for the laptop app
   std::vector<std::pair<std::string, std::string>> networks;
   void load();

@@ -2,6 +2,8 @@
 
 ## 1.3.0
 
+- Compass: a BNO055 sensor (Adafruit 2472) on the I2C lines is found by itself. The position arrow and the pointer in the compass theme then show which way the device points, also when standing still.
+- Settings has a Compass page with calibration, offset and which way the sensor faces. The difference between magnetic and true north is corrected anywhere in the world.
 - Power saving: swipe down from the top and hold in the middle, or use Settings. Wi-Fi goes off, the screen is dimmer and turns off after 15 seconds, the map is dark and the processor runs slower. GPS and recording carry on.
 - Charging speed can be chosen under Settings: 200, 400 or 800 mA. The faster steps need a battery of at least 800 or 1600 mAh.
 

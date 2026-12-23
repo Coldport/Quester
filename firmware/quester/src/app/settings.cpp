@@ -16,6 +16,8 @@ void Settings::load() {
   hide = p.getUShort("hide", 0);
   travel = p.getUChar("travel", 0);
   charge = p.getUChar("charge", 0); if (charge > 2) charge = 0;
+  compassOffset = p.getShort("coff", 0); compassDown = p.getBool("cdown", false);
+  compassSaved = p.getBytesLength("ccal") == sizeof compassCal && p.getBytes("ccal", compassCal, sizeof compassCal) == sizeof compassCal;
   pin = p.getUInt("pin", 0);
   networks.clear();
   for (int i = 0; i < 6; i++) {
@@ -38,6 +40,8 @@ void Settings::save() {
   p.putUShort("hide", hide);
   p.putUChar("travel", travel);
   p.putUChar("charge", charge);
+  p.putShort("coff", compassOffset); p.putBool("cdown", compassDown);
+  if (compassSaved) p.putBytes("ccal", compassCal, sizeof compassCal);
   p.putUInt("pin", pin);
   for (int i = 0; i < 6; i++) {
     bool have = i < (int)networks.size();

@@ -177,8 +177,10 @@ static void run(char* l) {
     for (int i = 8; i < 0x78; i++) { board::lockBus(); bool ok = i2c_master_probe(board::i2c(), i, 20) == ESP_OK; board::unlockBus(); if (ok) Serial.printf("%02x ", i); }
     Serial.println();
   } else if (!strcmp(c, "compass")) {
+    if (*a) compass::simulate((float)x);
     auto s = compass::state();
-    Serial.printf("compass present=%d valid=%d magnetic=%.1f sys=%d gyro=%d acc=%d mag=%d\n", s.present, s.valid, s.magnetic, s.sys, s.gyro, s.acc, s.mag);
+    for (int i : {0x00, 0x01, 0x02, 0x03, 0x36, 0x38, 0x39, 0x3A, 0x3B, 0x3D, 0x3E, 0x3F, 0x41, 0x42}) Serial.printf("%02X=%02X ", i, compass::reg(i) & 255);
+    Serial.printf("\ncompass status=%d error=%d crystal=%d present=%d valid=%d magnetic=%.1f sys=%d gyro=%d acc=%d mag=%d\n", s.status, s.error, s.crystal, s.present, s.valid, s.magnetic, s.sys, s.gyro, s.acc, s.mag);
   }
   else if (!strcmp(c, "travel")) settings.travel = (uint8_t)std::min(std::max((int)x, 0), 4);
   else if (!strcmp(c, "from") || !strcmp(c, "to")) { double p = 0, q = 0; auto& e = c[0] == 'f' ? guide::start : guide::target; e = {}; if (sscanf(a, "%lf %lf", &p, &q) == 2) e = {true, c[0] == 'f' ? "Test start" : "Test target", {p, q}}; }

@@ -9,9 +9,11 @@
 #include <functional>
 #include <vector>
 #include "../assets/assets.h"
+#include "../core/magnetic.h"
 #include "../core/geo.h"
 #include "../hal/audio.h"
 #include "../hal/board.h"
+#include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
 #include "console.h"
@@ -34,6 +36,7 @@ lv_color_t C(uint32_t c) { return lv_color_hex(c); }
 
 lv_obj_t *mapScr, *hudTime, *hudGps, *hudBat, *hudPill, *hudRec, *hudFollow, *hudScale, *hudScaleBar, *hudHint, *hudGuide, *hudGuideText, *hudGuideSub, *hudGuideIcon, *body;
 Fn pageTick;
+Fn pageLeave;  // once, when the page is replaced in any way
 lv_image_dsc_t scene{};
 board::Power power;
 
@@ -143,6 +146,7 @@ lv_obj_t* wideBtn(lv_obj_t* p, const char* label, uint32_t bg, Fn f) {
 uint8_t bright() { return settings.saver ? std::min<uint8_t>(settings.brightness, 70) : settings.brightness; }
 lv_timer_t* sosTimer = nullptr;
 void load(lv_obj_t* s) {
+  if (pageLeave) { Fn f = std::move(pageLeave); pageLeave = nullptr; f(); }
   if (sosTimer) { lv_timer_delete(sosTimer); sosTimer = nullptr; board::setBrightness(bright()); }
   if (audio::state() == audio::State::Signal || audio::state() == audio::State::Playing) audio::stop();
   lv_obj_t* old = lv_screen_active();
@@ -942,6 +946,99 @@ void showLink() {
   note("With a USB cable you need neither.");
 }
 
+// ---------- compass ----------
+void showSettings();
+float northError() {  // from magnetic to true north, here
+  static float d = 0;
+  static uint32_t at = 0;
+  if (!at || millis() - at > 60000) {
+    Fix f = gps::last();
+    double la = f.lat, lo = f.lon;
+    if (la == 0 && lo == 0) mapview::center(la, lo);
+    d = magnetic::declination(la, lo, 0, magnetic::yearOf((uint32_t)time(nullptr)));
+    at = millis() | 1;
+  }
+  return d;
+}
+float wrap(float d) { d = fmodf(d, 360); return d < 0 ? d + 360 : d; }
+float trueHeading(const compass::State& s) { return wrap(s.magnetic + northError() + settings.compassOffset); }
+std::string headingText(const compass::State& s) {
+  if (!s.present) return "No sensor found";
+  if (!s.valid) return "Starting";
+  if (!s.mag) return settings.compassSaved ? "Turn the device a little" : "Needs calibrating";
+  float h = trueHeading(s);
+  static const char* q[4] = {"", "poor", "good", "very good"};
+  return fmt("%d\u00B0 %s, %s", (int)lroundf(h) % 360, nearby::direction(h), q[s.mag & 3]);
+}
+void showCompass();
+int calStage = 0;  // 0 off, 1 running, 2 saved, 3 saved with tilt
+void showCompassCal() {
+  page("Calibrate", showCompass);
+  calStage = 1;
+  compass::restart(nullptr);
+  pageLeave = [] {
+    if (calStage == 1) compass::restart(settings.compassSaved ? settings.compassCal : nullptr);  // not finished: keep the old one
+    calStage = 0;
+  };
+  note("1. Lay it still for 3 seconds.\n2. Move it slowly in a figure eight, turning it over, away from metal and magnets.", kCream);
+  lv_obj_t* a = sign(IC_CLOCK, "Still", " ", nullptr);
+  lv_obj_t* b = sign(IC_COMPASS, "Figure eight", " ", nullptr);
+  lv_obj_t* c = sign(IC_MOUNTAIN, "Tilt (optional)", " ", nullptr);
+  lv_obj_t* r = note(" ", kBlaze);
+  pageTick = [=] {
+    auto s = compass::state();
+    auto step = [](int n) { return n == 3 ? std::string("Done") : fmt("%d of 3", n); };
+    lv_label_set_text(a, step(s.gyro).c_str());
+    lv_label_set_text(b, step(s.mag).c_str());
+    lv_label_set_text(c, s.acc == 3 ? "Done" : (fmt("%d of 3", s.acc) + ". Rest it on each side").c_str());
+    if (s.valid && s.mag == 3 && s.gyro == 3 && (calStage == 1 || (calStage == 2 && s.acc == 3))) { calStage = s.acc == 3 ? 3 : 2; compass::capture(); }
+    lv_label_set_text(r, !s.present ? "Restarting the sensor" : calStage >= 2 ? "Saved. You can go back." : "");
+    lv_display_trigger_activity(nullptr);  // stay on while the device is being turned
+  };
+  pageTick();
+}
+std::string offsetText() { return fmt(settings.compassOffset ? "%+d\u00B0" : "%d\u00B0", settings.compassOffset); }
+void showCompassOffset() {
+  page("Offset", [] { settings.save(); showCompass(); });
+  lv_obj_t* h = sign(IC_COMPASS, "Heading", " ", nullptr);
+  lv_obj_t* o = text(body, &font_l, kBlaze, offsetText().c_str());
+  auto turn = [o](int by) {
+    int v = settings.compassOffset + by;
+    settings.compassOffset = (int16_t)(v > 180 ? v - 360 : v <= -180 ? v + 360 : v);
+    lv_label_set_text(o, offsetText().c_str());
+    if (pageTick) { Fn f = pageTick; f(); }
+  };
+  lv_obj_t* row = box(body);
+  lv_obj_set_size(row, lv_pct(100), 64);
+  static const int by[4] = {-10, -1, 1, 10};
+  for (int i = 0; i < 4; i++) {
+    lv_obj_t* k = plank(row, 64);
+    lv_obj_set_width(k, 86);
+    lv_obj_align(k, LV_ALIGN_LEFT_MID, i * 95, 0);
+    lv_obj_center(text(k, &font_m, kCream, fmt("%+d", by[i]).c_str()));
+    int n = by[i];
+    click(k, [turn, n] { turn(n); });
+  }
+  wideBtn(body, "Top points north now", kMoss, [turn] {
+    auto s = compass::state();
+    if (s.valid && s.mag) turn((int)lroundf(-remainderf(trueHeading(s), 360)));
+  });
+  wideBtn(body, "Reset to 0", kWood, [turn] { turn(-settings.compassOffset); });
+  note("Use it when the sensor is not lined up with the screen.");
+  pageTick = [h] { lv_label_set_text(h, headingText(compass::state()).c_str()); };
+  pageTick();
+}
+void showCompass() {
+  page("Compass", [] { showSettings(); });
+  lv_obj_t* h = sign(IC_COMPASS, "Heading", " ", nullptr);
+  sign(IC_REFRESH, "Calibrate", settings.compassSaved ? "Saved. Repeat it if north drifts" : "Not done yet", showCompassCal);
+  sign(IC_CURRENT_LOCATION, "Offset " + offsetText(), "If it is not lined up", showCompassOffset);
+  sign(IC_STACK_2, settings.compassDown ? "Sensor faces down" : "Sensor faces up", "Tap if the heading turns the wrong way", [] { settings.compassDown = !settings.compassDown; settings.save(); compass::setFaceDown(settings.compassDown); showCompass(); });
+  note(fmt("Magnetic north is %.1f\u00B0 %s of true north here. This is corrected for you.", fabsf(northError()), northError() < 0 ? "west" : "east"));
+  pageTick = [h] { lv_label_set_text(h, headingText(compass::state()).c_str()); };
+  pageTick();
+}
+
 // ---------- settings ----------
 void showSettings() {
   int y = body && lv_obj_is_valid(body) ? lv_obj_get_scroll_y(body) : 0;
@@ -968,6 +1065,7 @@ void showSettings() {
   sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
   sign(IC_MOUNTAIN, settings.relief ? "Hill shading on" : "Hill shading off", "", flip(&Settings::relief, true));
   sign(IC_MOON, settings.saver ? "Power saving on" : "Power saving off", "Or swipe down and hold in the middle", [redo] { setSaver(!settings.saver); redo(); });
+  sign(IC_CURRENT_LOCATION, "Compass", compass::state().present ? "Calibration and offset" : "No sensor found", [] { inside = false; settings.save(); showCompass(); });
   sign(IC_CLOCK, settings.sleepSec ? fmt("Screen off after %d s", settings.sleepSec) : std::string("Screen always on"), "Recording continues while it is off", [redo] {
     static const uint16_t o[] = {15, 30, 60, 180, 0};
     int i = 0;
@@ -1144,6 +1242,7 @@ void sleepNow() {
   screenOn = false;
   waitLift = true;
   board::setPanelOn(false);
+  compass::setActive(false);
   if (net::state() == net::State::Off) setCpuFrequencyMhz(80);
 }
 }  // namespace
@@ -1154,6 +1253,7 @@ void wake() {
     board::setPanelOn(true);
     board::setBrightness(bright());
     screenOn = true;
+    compass::setActive(true);
     swallow = true;
     lv_obj_invalidate(lv_screen_active());
   }
@@ -1243,7 +1343,16 @@ void loop() {
     showMap();  // also drops the page that was open
     if (old != active) lv_obj_delete(old);
   }
+  if (uint8_t c[compass::kCal]; compass::captured(c)) { memcpy(settings.compassCal, c, sizeof c); settings.compassSaved = true; settings.save(); }
   if (!screenOn) { delay(30); return; }
+  static uint32_t lastTurn = 0;
+  if (now - lastTurn > 100) {
+    lastTurn = now;
+    auto s = compass::state();
+    float d = s.valid ? trueHeading(s) : 0;
+    theme::setHeading(s.mag >= 2, s.valid && s.mag >= 1, d);
+    mapview::setHeading(s.valid && s.mag >= 2, d);
+  }
   static lv_obj_t *busy = nullptr, *busyText = nullptr;
   int rx = ota::percent() >= 0 ? ota::percent() : console::receiving();
   if (rx >= 0) {
@@ -1306,6 +1415,7 @@ void go(const std::string& p) {
   wake();
   if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
   else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
+  else if (p == "compass") showCompass(); else if (p == "compasscal") showCompassCal(); else if (p == "compassoffset") showCompassOffset();
   else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();
   else if (p == "parks") { startSearch(true, ""); showPlaces(true); }
 }

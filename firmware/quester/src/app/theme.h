@@ -12,8 +12,7 @@ lv_obj_t* battery(lv_obj_t* parent);                     // 74 x 28, drawn in th
 void setPower(int percent, bool charging, bool usb);
 void testBattery(int percent);                            // USB console only; -1 returns to the real reading
 lv_obj_t* compassRing(lv_obj_t* parent);                 // full-screen overlay
-// Ring pointer. Hidden until something calls this: the board has no magnetometer, so feed it from a
-// compass module once one is fitted to the I2C bus (known = true, degrees clockwise from north).
-void setHeading(bool moving, bool known, float degrees);
+// Heading pointer on the compass ring: degrees clockwise from true north, faint while the sensor is unsure.
+void setHeading(bool sure, bool known, float degrees);
 constexpr int kRing = 38;                                // ring width in pixels
 }
