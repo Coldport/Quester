@@ -140,9 +140,10 @@ lv_obj_t* wideBtn(lv_obj_t* p, const char* label, uint32_t bg, Fn f) {
   click(b, std::move(f));
   return b;
 }
+uint8_t bright() { return settings.saver ? std::min<uint8_t>(settings.brightness, 70) : settings.brightness; }
 lv_timer_t* sosTimer = nullptr;
 void load(lv_obj_t* s) {
-  if (sosTimer) { lv_timer_delete(sosTimer); sosTimer = nullptr; board::setBrightness(settings.brightness); }
+  if (sosTimer) { lv_timer_delete(sosTimer); sosTimer = nullptr; board::setBrightness(bright()); }
   if (audio::state() == audio::State::Signal || audio::state() == audio::State::Playing) audio::stop();
   lv_obj_t* old = lv_screen_active();
   lv_screen_load(s);
@@ -959,13 +960,14 @@ void showSettings() {
   lv_obj_set_style_bg_color(sl, C(kCream), LV_PART_KNOB);
   lv_obj_set_style_bg_color(sl, C(kInk), 0);
   lv_obj_set_ext_click_area(sl, 14);
-  lv_obj_add_event_cb(sl, [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(settings.brightness); }, LV_EVENT_VALUE_CHANGED, nullptr);
+  lv_obj_add_event_cb(sl, [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(bright()); }, LV_EVENT_VALUE_CHANGED, nullptr);
   auto flip = [redo](bool Settings::*m, bool map) { return [=] { settings.*m = !(settings.*m); if (map) mapview::reloadStyle(); redo(); }; };
   sign(IC_COMPASS, std::string("Theme: ") + theme::palette(settings.theme).name, "Tap to change", [] { settings.save(); setTheme((settings.theme + 1) % theme::Count); });
   if (theme::mapStyle(settings.theme) == 0) sign(settings.night ? IC_MOON : IC_SUN, settings.night ? "Night map" : "Day map", "Night saves battery", flip(&Settings::night, true));
   sign(IC_RULER_2, settings.imperial ? "Miles and feet" : "Kilometres and metres", "", flip(&Settings::imperial, true));
   sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
   sign(IC_MOUNTAIN, settings.relief ? "Hill shading on" : "Hill shading off", "", flip(&Settings::relief, true));
+  sign(IC_MOON, settings.saver ? "Power saving on" : "Power saving off", "Or swipe down and hold in the middle", [redo] { setSaver(!settings.saver); redo(); });
   sign(IC_CLOCK, settings.sleepSec ? fmt("Screen off after %d s", settings.sleepSec) : std::string("Screen always on"), "Recording continues while it is off", [redo] {
     static const uint16_t o[] = {15, 30, 60, 180, 0};
     int i = 0;
@@ -1062,33 +1064,43 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
   if (screenOn) board::flush(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), (uint16_t*)px);
   lv_display_flush_ready(d);
 }
-// Edge swipes: up from the bottom opens the menu, down from the top turns the display off. The pointer is
+// Edge swipes: up from the bottom opens the menu, down from the top turns the display off when
+// let go, or switches power saving when held still in the middle. The pointer is
 // held at its first position until the direction is clear, so the map does not pan and taps still work.
 enum class Edge { None, Bottom, Top };
-enum class Swipe { None, Menu, Off } swipe = Swipe::None;
+enum class Swipe { None, Menu, Off, Saver } swipe = Swipe::None;
 bool waitLift = false;  // after switching off, ignore the finger that did it
-struct { int16_t x0, y0, x1, y1; uint32_t at; bool on; } demo;  // USB console test
+struct { int16_t x0, y0, x1, y1; uint32_t at; int hold; bool on; } demo;  // USB console test
 
 bool pollTouch() {
   if (demo.on) {
     uint32_t t = millis() - demo.at;
-    touch.count = t < 250;
+    touch.count = t < 250u + demo.hold;
     touch.x[0] = demo.x0 + (demo.x1 - demo.x0) * (int)std::min<uint32_t>(t, 200) / 200;
     touch.y[0] = demo.y0 + (demo.y1 - demo.y0) * (int)std::min<uint32_t>(t, 200) / 200;
-    if (t > 400) demo.on = false;
+    if (t > 400u + demo.hold) demo.on = false;
     return true;
   }
   return board::readTouch(touch);
 }
+bool pullHint = false;  // a finger rests in the middle after pulling down from the top
+std::string tip;        // short message on top of everything
+uint32_t tipUntil = 0;
 void readCb(lv_indev_t* dev, lv_indev_data_t* d) {
   static int16_t x = 233, y = 233, x0, y0;
   static bool was = false;
   static Edge edge = Edge::None;
   static uint32_t bad = 0;
+  static bool pulled = false;
+  static int16_t px = 0, py = 0;
+  static uint32_t still = 0;
   bool down = was;
   if (pollTouch()) { bad = 0; down = touch.count > 0; }
   else if (++bad >= 3) down = false;
   if (touch.count) { x = touch.x[0]; y = touch.y[0]; }
+  static int ups = 0;  // while a pull is held, one missed reading is not a lift
+  if (down) ups = 0;
+  else if (pulled && ++ups < 3) down = true;
   constexpr int kZone = 80, kTravel = 90;
   if (down && !was) { x0 = x; y0 = y; edge = swallow ? Edge::None : y >= board::kH - kZone ? Edge::Bottom : y < kZone ? Edge::Top : Edge::None; }
   was = down;
@@ -1096,10 +1108,27 @@ void readCb(lv_indev_t* dev, lv_indev_data_t* d) {
     int along = edge == Edge::Bottom ? y0 - y : y - y0, across = abs(x - x0);
     if (touch.count > 1 || (across > 30 && across > along) || along < -20) edge = Edge::None;
     else if (along >= (down ? kTravel : kTravel / 2)) {
-      swipe = edge == Edge::Bottom ? Swipe::Menu : Swipe::Off;
+      if (edge == Edge::Bottom) swipe = Swipe::Menu;
+      else if (!down) swipe = Swipe::Off;
+      else { pulled = true; px = x; py = y; still = millis(); }
       edge = Edge::None;
       swallow = true;
       lv_indev_wait_release(dev);  // no click on whatever was under the finger
+    }
+  }
+  pullHint = false;
+  if (pulled) {
+    if (touch.count > 1) pulled = false;
+    else if (!down) {
+      pulled = false;
+      if (y - y0 > 45) swipe = Swipe::Off;  // pushing back up cancels
+    } else {
+      if (abs(x - px) > 22 || abs(y - py) > 22) { px = x; py = y; still = millis(); }
+      if (abs(x - board::kW / 2) < 115 && y > 130 && y < 336) {
+        uint32_t t = millis() - still;
+        pullHint = t > 150;
+        if (t > 850) { swipe = Swipe::Saver; pulled = pullHint = false; }
+      }
     }
   }
   bool hold = edge != Edge::None;
@@ -1121,14 +1150,33 @@ void sleepNow() {
 
 void wake() {
   if (!screenOn) {
-    setCpuFrequencyMhz(240);
+    setCpuFrequencyMhz(settings.saver ? 160 : 240);
     board::setPanelOn(true);
-    board::setBrightness(settings.brightness);
+    board::setBrightness(bright());
     screenOn = true;
     swallow = true;
     lv_obj_invalidate(lv_screen_active());
   }
   lv_display_trigger_activity(nullptr);
+}
+
+void setSaver(bool on) {
+  if (on == settings.saver) return;
+  if (on && (download::busy() || ota::percent() >= 0 || console::receiving() >= 0)) { tip = "Wait for the transfer"; tipUntil = millis() + 1800; return; }
+  settings.saver = on;
+  if (on) {
+    settings.saverWifi = settings.wifiOn;
+    if (settings.wifiOn) net::setEnabled(false);
+  } else if (settings.saverWifi) {
+    settings.saverWifi = false;
+    if (!settings.wifiOn) net::setEnabled(true);
+  }
+  settings.save();
+  if (screenOn) { setCpuFrequencyMhz(on ? 160 : 240); board::setBrightness(bright()); }
+  mapview::reloadStyle();
+  lv_obj_invalidate(lv_screen_active());
+  tip = on ? "Power saving on" : "Power saving off";
+  tipUntil = millis() + 1800;
 }
 
 bool begin() {
@@ -1157,7 +1205,8 @@ bool begin() {
   buildMap();
   showMap();
   lv_refr_now(d);
-  board::setBrightness(settings.brightness);
+  board::setBrightness(bright());
+  if (settings.saver) setCpuFrequencyMhz(160);
   return true;
 }
 
@@ -1214,6 +1263,24 @@ void loop() {
     if (rx != shown) { shown = rx; lv_label_set_text(busyText, (ota::percent() >= 0 ? fmt("Updating %d%%", rx) : fmt("Receiving %d%%", rx)).c_str()); }
     lv_display_trigger_activity(nullptr);
   } else if (busy) { lv_obj_delete(busy); busy = busyText = nullptr; }
+  static lv_obj_t *pop = nullptr, *popText = nullptr;
+  std::string say = (int32_t)(tipUntil - millis()) > 0 ? tip : pullHint ? (settings.saver ? "Hold to end saving" : "Hold for power saving") : "";
+  if (say.empty()) { if (pop) { lv_obj_delete(pop); pop = popText = nullptr; } }
+  else {
+    if (!pop) {
+      pop = box(lv_layer_top());
+      lv_obj_set_size(pop, 330, 72);
+      lv_obj_align(pop, LV_ALIGN_CENTER, 0, -90);  // above the finger
+      lv_obj_set_style_radius(pop, 36, 0);
+      lv_obj_set_style_bg_color(pop, C(kWood), 0);
+      lv_obj_set_style_bg_opa(pop, 255, 0);
+      lv_obj_set_style_border_color(pop, C(kEdge), 0);
+      lv_obj_set_style_border_width(pop, 2, 0);
+      popText = text(pop, &font_m, kCream, "");
+      lv_obj_center(popText);
+    }
+    if (say != lv_label_get_text(popText)) lv_label_set_text(popText, say.c_str());
+  }
   if (now - lastTick > 300) { lastTick = now; if (pageTick) { Fn f = pageTick; f(); } }
   guide::loop();
   mapview::tick();
@@ -1222,16 +1289,17 @@ void loop() {
     Swipe s = swipe;
     swipe = Swipe::None;
     if (s == Swipe::Off) { sleepNow(); return; }
-    settings.save();
-    showMenu();
+    if (s == Swipe::Saver) setSaver(!settings.saver);
+    else { settings.save(); showMenu(); }
   }
-  if (settings.sleepSec && lv_display_get_inactive_time(nullptr) > settings.sleepSec * 1000u && !download::busy()) sleepNow();
+  const uint32_t limit = settings.saver ? (settings.sleepSec ? std::min<uint32_t>(settings.sleepSec, 15) : 15) : settings.sleepSec;
+  if (limit && lv_display_get_inactive_time(nullptr) > limit * 1000u && !download::busy()) sleepNow();
   if (rx < 0)   delay(std::min<uint32_t>(std::max<uint32_t>(wait, 1), 8));
 }
 
 void setTheme(int id) { themeWanted = id; }
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
-void testSwipe(int x0, int y0, int x1, int y1) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), true}; }
+void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
 bool awake() { return screenOn; }
 
 void go(const std::string& p) {

@@ -8,6 +8,7 @@
 - The laptop app sends a route together with a map of the strip along it.
 - Roads are now joined correctly across map tile edges, which could make Find take a detour.
 - Running short of memory no longer restarts the device.
+- Power saving: swipe down from the top and hold in the middle, or use Settings. Wi-Fi goes off, the screen is dimmer and turns off after 15 seconds, the map is dark and the processor runs slower. GPS and recording carry on.
 - Charging speed can be chosen under Settings: 200, 400 or 800 mA. The faster steps need a battery of at least 800 or 1600 mAh.
 
 Known limits

@@ -120,7 +120,7 @@ static void run(char* l) {
   else
   if (!strcmp(c, "page")) ui::go(a);
   else if (!strcmp(c, "center")) { mapview::setFollow(false); mapview::setCenter(x, y); }
-  else if (!strcmp(c, "swipe")) { int p[4] = {}; sscanf(a, "%d %d %d %d", p, p + 1, p + 2, p + 3); ui::testSwipe(p[0], p[1], p[2], p[3]); }
+  else if (!strcmp(c, "swipe")) { int p[5] = {}; sscanf(a, "%d %d %d %d %d", p, p + 1, p + 2, p + 3, p + 4); ui::testSwipe(p[0], p[1], p[2], p[3], p[4]); }
   else if (!strcmp(c, "audio")) {
     if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav"); else if (!strcmp(a, "stop")) audio::stop();
     Serial.printf("audio state=%d s=%lu level=%d %s\n", (int)audio::state(), (unsigned long)audio::seconds(), audio::level(), audio::error());
@@ -171,6 +171,7 @@ static void run(char* l) {
     while (x > 0 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > x * 1024 + 65536) { void* p = heap_caps_malloc(65536, MALLOC_CAP_SPIRAM); if (!p) break; held.push_back(p); }
   }
   else if (!strcmp(c, "charge")) { uint8_t n = x > 1 ? 2 : x > 0 ? 1 : 0; if (board::setCharge(n)) { settings.charge = n; settings.save(); } else Serial.println("charge speed not set"); }
+  else if (!strcmp(c, "saver")) ui::setSaver(x > 0);
   else if (!strcmp(c, "travel")) settings.travel = (uint8_t)std::min(std::max((int)x, 0), 4);
   else if (!strcmp(c, "from") || !strcmp(c, "to")) { double p = 0, q = 0; auto& e = c[0] == 'f' ? guide::start : guide::target; e = {}; if (sscanf(a, "%lf %lf", &p, &q) == 2) e = {true, c[0] == 'f' ? "Test start" : "Test target", {p, q}}; }
   else if (!strcmp(c, "route")) guide::go((route::Mode)settings.travel);
@@ -215,7 +216,7 @@ static void run(char* l) {
                   storage::freeBytes(storage::Where::Internal), storage::total(storage::Where::Internal), (unsigned)maps.list().size());
     Serial.printf("wifi=%d ip=%s saved=%u aps=%u time=%lu\n", (int)net::state(), net::ip().c_str(), (unsigned)settings.networks.size(), (unsigned)net::results().size(), (uint32_t)time(nullptr));
     Serial.printf("job phase=%d %llu/%llu %.0fKB/s tiles=%lu err=%s\n", (int)p.phase, p.done, p.total, p.kbps, p.tiles, p.error.c_str());
-    Serial.printf("tiles=%lu last=%lums avg=%lums zoom=%d battery=%d usb=%d chg=%d screen=%d\n", m.tiles, m.lastMs, m.avgMs, mapview::zoom(), w.percent, w.usb, w.charging, ui::awake());
+    Serial.printf("tiles=%lu last=%lums avg=%lums zoom=%d battery=%d usb=%d chg=%d screen=%d saver=%d mhz=%lu\n", m.tiles, m.lastMs, m.avgMs, mapview::zoom(), w.percent, w.usb, w.charging, ui::awake(), settings.saver, (unsigned long)getCpuFrequencyMhz());
   } else { Serial.println("ERR unknown"); return; }
   Serial.println("OK");
 }

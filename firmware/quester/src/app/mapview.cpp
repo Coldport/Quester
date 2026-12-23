@@ -363,7 +363,7 @@ bool begin() {
     s.img.data = (const uint8_t*)s.px;
   }
   if (nSlots < 12 || !renderer.begin()) return false;
-  opts = {settings.night, settings.contours, settings.relief, settings.imperial, theme::mapStyle(settings.theme), settings.hide};
+  opts = {settings.night || settings.saver, settings.contours, settings.relief, settings.imperial, theme::mapStyle(settings.theme), settings.hide};
   return xTaskCreatePinnedToCore(task, "render", 12288, nullptr, 1, nullptr, 0) == pdPASS;
 }
 
@@ -427,7 +427,7 @@ uint32_t ink() { return labelColors(opts).ink; }
 void reloadStyle() {
   std::lock_guard<std::mutex> g(mx);
   gen++;
-  opts = {settings.night, settings.contours, settings.relief, settings.imperial, theme::mapStyle(settings.theme), settings.hide};
+  opts = {settings.night || settings.saver, settings.contours, settings.relief, settings.imperial, theme::mapStyle(settings.theme), settings.hide};
   for (int i = 0; i < nSlots; i++) if (slots[i].state == Ready) slots[i].state = Empty;
   placed.clear();
   dirty = relabel = true;

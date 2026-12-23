@@ -8,7 +8,7 @@ void Settings::load() {
   brightness = p.getUChar("bright", brightness);
   sleepSec = p.getUShort("sleep", sleepSec);
   uint8_t f = p.getUChar("flags", 0b011100);
-  imperial = f & 1; night = f & 2; contours = f & 4; relief = f & 8; tapWake = f & 16; wifiOn = f & 32;
+  imperial = f & 1; night = f & 2; contours = f & 4; relief = f & 8; tapWake = f & 16; wifiOn = f & 32; saverWifi = f & 64; saver = f & 128;
   tzMin = p.getShort("tz", 0);
   lat = p.getDouble("lat", lat); lon = p.getDouble("lon", lon);
   zoom = p.getUChar("zoom", zoom);
@@ -30,7 +30,7 @@ void Settings::save() {
   p.begin("quester", false);
   p.putUChar("bright", brightness);
   p.putUShort("sleep", sleepSec);
-  p.putUChar("flags", imperial | night << 1 | contours << 2 | relief << 3 | tapWake << 4 | wifiOn << 5);
+  p.putUChar("flags", imperial | night << 1 | contours << 2 | relief << 3 | tapWake << 4 | wifiOn << 5 | saverWifi << 6 | saver << 7);
   p.putShort("tz", tzMin);
   p.putDouble("lat", lat); p.putDouble("lon", lon);
   p.putUChar("zoom", zoom);

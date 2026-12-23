@@ -32,6 +32,7 @@ The firmware file can also be written at address 0 with esptool. That way erases
 - **Start to target**: choose it under Find on the device, or use the Route tab in the laptop app. Pick walk, hike, bike, drive or transit. The blue bar shows the next turn; tap it for all directions.
 - Routes planned in the app can be sent to the device with a map of everything along the way. Open one under Trails and press Follow.
 - Transit needs line data: tick it when you make a map, or press the bus button beside a map in the app. The app asks the public OpenStreetMap service (Overpass) for a rounded area, never for your start or target.
+- **Power saving**: swipe down from the top and hold in the middle until the message changes. Do the same to end it. Swiping down and letting go still just turns the screen off.
 - Five themes, each with its own map drawing: Trail sign, Compass, Street racer, Vice coast, Fantasy map. The app's Look tab picks the theme and what the map shows.
 - The SOS screen shows your position, and can flash the screen and sound SOS. **It cannot call for help.**
 - Voice notes record and play back on the device.
