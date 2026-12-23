@@ -31,15 +31,32 @@ const Palette kRacerMap = {0x0B0E16, 0x0E1A1C, 0x10191D, 0x111C1F, 0x14171F, 0x1
 const Palette kViceMap = {0x3A2352, 0x2E4A63, 0x3B4468, 0x41496A, 0x553055, 0x54406A, 0xF2B48C, 0x8C86C0, 0x2C5468, 0x4B2A61,
                           0x2F5566, 0x138C9E, 0x5CF0E6, 0x6A3C7C, 0x6B4585, 0x9A5CA6, 0xB08AC4, 0xFFC2DF, 0xFF6FB5, 0x24123A,
                           0xFFD84D, 0x24123A, 0xFF9B54, 0xC9A6E0, 0xFF8AD0, 0x24163A, 0x33204C};
-const Palette kFantasyMap = {0xEBD9AE, 0xC6BC80, 0xD6C68E, 0xDCCB95, 0xE6D09A, 0xD5BF96, 0xF0DDAA, 0xEEE8D2, 0xCFC596, 0xDDC397,
-                             0xCDC387, 0xA9BBA6, 0x55786F, 0x9A7448, 0xC2A068, 0x94693A, 0x6A4A2C, 0xF6E9C6, 0xC98F4A, 0x6B4522,
-                             0x8E1F14, 0xF1E2B8, 0x6E4220, 0x5A4028, 0x8A3A5A, 0xDCC797, 0xCBB27C};
+const Palette kFantasyMap = {0xEFE4C4, 0xDDD3A8, 0xE9E0BE, 0xECE2C0, 0xECE0BE, 0xE6DECA, 0xF3E8CA, 0xF6F1E2, 0xE4E0CC, 0xEBDDC2,
+                             0xD6D0A6, 0xC9D3CB, 0x2E4652, 0xC8AE80, 0xB9A27A, 0x8E7450, 0x2A1C12, 0xFAF3DC, 0xA8301E, 0x24170C,
+                             0xB0281A, 0xF3EAD0, 0x4A3420, 0x2A1C12, 0xB0281A, 0xE2D5B0, 0xCFBF94};
+// Blueprint: drafting paper. Terminal: green phosphor. Arctic: snow and ice. Red planet: rust and dust.
+const Palette kBlueprintMap = {0x12408A, 0x16498F, 0x144589, 0x15478C, 0x13438B, 0x1B4A92, 0x1E5096, 0x2A5EA6, 0x144C94, 0x123C82,
+                               0x17508F, 0x0B2C66, 0x9CC8F5, 0x1D539F, 0x4E82C4, 0x8FB6E6, 0xC9E0FA, 0x12408A, 0x2E6BBB, 0xE6F1FF,
+                               0xFFD866, 0x0E3474, 0xBCD8F7, 0xA7C7EE, 0xFF9E7A, 0x0D3270, 0x1D4F97};
+const Palette kTerminalMap = {0x04100A, 0x082414, 0x061A0F, 0x061C10, 0x05160D, 0x0A1A12, 0x0C1C10, 0x0F2A1C, 0x06221A, 0x05130C,
+                              0x082A18, 0x003A30, 0x1FD6A0, 0x0B2E1A, 0x0F4A28, 0x1C7A42, 0x2FA35C, 0x1E9E4E, 0x5CFF8A, 0x020805,
+                              0xFFC04A, 0x020805, 0x2FD06A, 0x2A8A50, 0x9CFF5C, 0x020805, 0x0A2A16};
+const Palette kArcticMap = {0xF2F6FA, 0xB4D0D6, 0xE4EEF2, 0xE9F1F4, 0xEEF2F5, 0xD3DAE3, 0xE9EBEA, 0xFFFFFF, 0xD9EEF6, 0xE3E9F0,
+                            0xC4DCDA, 0x7FB4D6, 0x3E7FB0, 0xA0AEC4, 0x9DB8CE, 0x6D92B2, 0x56708A, 0xFFFFFF, 0x4F8FC9, 0x6F8AA6,
+                            0xD8432F, 0xFFFFFF, 0x5A6F86, 0x4A5A6E, 0x8A5FB0, 0xDCE6EE, 0xC4D3DF};
+const Palette kMarsMap = {0x7A3B24, 0x6A3E2C, 0x734026, 0x7A4428, 0x804428, 0x6E3A2C, 0x96532E, 0xC8A090, 0x5E3A34, 0x70341F,
+                          0x6C4228, 0x2B4A5C, 0x6FB4C8, 0x9C5A38, 0x9A5A38, 0xC07A4C, 0x2E140C, 0xE8B68A, 0xFFD9A0, 0x3A180E,
+                          0x7CF0E0, 0x3A180E, 0xF0C090, 0xD0A088, 0xFFB0D0, 0x4A2214, 0x5E2E1C};
 
 const Palette& pick(const RenderOptions& o) {
   switch (o.style) {
     case kRacer: return kRacerMap;
     case kVice: return kViceMap;
     case kFantasy: return kFantasyMap;
+    case kBlueprint: return kBlueprintMap;
+    case kTerminal: return kTerminalMap;
+    case kArctic: return kArcticMap;
+    case kMars: return kMarsMap;
     default: return o.night ? kNight : kDay;
   }
 }
@@ -106,7 +123,7 @@ void TileRenderer::terrain(dem::Provider& dp, int z, uint32_t x, uint32_t y, con
         }
         sh[j - 1][i - 1] = v;
       }
-    const uint16_t dark = rgb565(night ? 0x000000 : o.style == kFantasy ? 0x5A3A1C : 0x3B3A55), light = rgb565(o.style == kVice ? 0xFF9AD0 : night ? 0x6E7F73 : 0xFFFFFF);
+    const uint16_t dark = rgb565(night ? 0x000000 : o.style == kFantasy ? 0x4A3420 : 0x3B3A55), light = rgb565(o.style == kVice ? 0xFF9AD0 : o.style == kMars ? 0xE09A66 : o.style == kBlueprint ? 0x7FB0F0 : night ? 0x6E7F73 : 0xFFFFFF);
     const float kd = night ? 30.f : 24.f, kl = night ? 16.f : 40.f;
     for (int cy = 0; cy < 256 / kStep; cy++)
       for (int cx = 0; cx < 256 / kStep; cx++) {
@@ -175,9 +192,16 @@ static uint16_t showBit(LabelKind k) {
 }
 // Hand-drawn symbols. Each stays inside its own 32-pixel cell, so neighbouring tiles never cut one in half.
 void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& o, uint16_t* px) {
-  if (o.style != kFantasy && o.style != kVice) return;
   const Palette& P = pick(o);
-  const uint16_t forest = rgb565(P.forest), park = rgb565(P.park), water = rgb565(P.water), house = rgb565(o.style == kFantasy ? 0xDFCB98 : P.building);
+  if (o.style == kBlueprint) {  // drafting grid
+    const uint16_t fine = rgb565(0x5F97DC), bold = rgb565(0xA9CDF7);
+    for (int v = 0; v < 256; v++) for (int u = 0; u < 256; u++) if (!(u & 31) || !(v & 31)) { uint16_t& q = px[v * 256 + u]; q = mix565(q, (u & 127) && (v & 127) ? fine : bold, 7); }
+  }
+  if (o.style == kTerminal)  // scan lines
+    for (int v = 0; v < 256; v += 4) for (int u = 0; u < 256; u++) { uint16_t& q = px[v * 256 + u]; q = mix565(q, rgb565(0x3CE07A), 3); }
+  if (o.style != kFantasy && o.style != kVice && o.style != kArctic && o.style != kMars) return;
+  const uint16_t land = rgb565(P.land);
+  const uint16_t forest = rgb565(P.forest), park = rgb565(P.park), water = rgb565(P.water), house = rgb565(o.style == kFantasy ? 0xF0DFC0 : P.building);
   auto poly = [&](std::initializer_list<Pt> p, uint32_t c, float op = 1.f) { ras_.reset(); ras_.contour(p.begin(), p.size()); ras_.fill(rgb565(c), op); };
   auto line = [&](std::initializer_list<Pt> p, float w, uint32_t c, float op = 1.f) { ras_.reset(); ras_.polyline(p.begin(), p.size(), w); ras_.fill(rgb565(c), op); };
   auto blob = [&](float cx, float cy, float r, uint32_t c) {
@@ -187,22 +211,35 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
   };
   auto near = [](uint16_t a, uint16_t b) { return std::abs((a >> 11) - (b >> 11)) + std::abs((a >> 5 & 63) - (b >> 5 & 63)) / 2 + std::abs((a & 31) - (b & 31)) <= 5; };
   constexpr int C = 32;
-  const uint32_t ink = 0x5A3A1E;
+  const uint32_t ink = o.style == kArctic ? 0x3E6076 : 0x24170C;
   for (int cy = 0; cy < 256 / C; cy++) for (int cx = 0; cx < 256 / C; cx++) {
     uint32_t h = (x * 8 + cx) * 73856093u ^ (y * 8 + cy) * 19349663u;
     h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15;
     const float X = cx * C + 12 + (h & 7), Y = cy * C + 13 + (h >> 3 & 7);
     auto at = [&](int dx, int dy) { return px[std::clamp((int)Y + dy, 0, 255) * 256 + std::clamp((int)X + dx, 0, 255)]; };
-    int nw = 0, nf = 0, np = 0, nh = 0;
+    int nw = 0, nf = 0, np = 0, nh = 0, nl = 0;
     for (auto& q : {Pt{0, 0}, Pt{-8, 0}, Pt{8, 0}, Pt{0, -7}, Pt{0, 7}}) {
       uint16_t v = at((int)q.x, (int)q.y);
-      nw += near(v, water); nf += near(v, forest); np += near(v, park); nh += v == house;
+      nw += near(v, water); nf += near(v, forest); np += near(v, park); nh += v == house; nl += near(v, land);
     }
     if (nw == 5) {
       if (h >> 8 & 1) continue;
+      if (o.style == kMars) continue;
       if (o.style == kFantasy) {
         for (int r = 0; r < 2; r++) line({{X - 9 + r * 4, Y + r * 5}, {X - 6 + r * 4, Y - 3 + r * 5}, {X - 3 + r * 4, Y + r * 5}, {X + r * 4, Y - 3 + r * 5}, {X + 3 + r * 4, Y + r * 5}}, 1.2f, P.waterLine, 0.75f);
       } else line({{X - 7, Y}, {X + 7, Y}}, 1.6f, P.waterLine, 0.45f);
+      continue;
+    }
+    if (o.style == kMars) {  // a few faint craters on open ground
+      if (nl == 5 && h % 7 == 0) {
+        const float r = 5.f + (h >> 10 & 3);
+        Pt a[13], b[7];
+        for (int i = 0; i < 13; i++) a[i] = {X + 1 + r * std::cos(i * .5236f), Y + r * .8f * std::sin(i * .5236f)};
+        for (int i = 0; i < 7; i++) b[i] = {X + 1 + r * std::cos(3.1416f + i * .5236f), Y + r * .8f * std::sin(3.1416f + i * .5236f)};
+        ras_.reset(); ras_.contour(a, 12); ras_.fill(rgb565(0x4A2012), 0.35f);
+        ras_.reset(); ras_.polyline(a, 13, 1.4f); ras_.fill(rgb565(0xC87E50), 0.5f);
+        ras_.reset(); ras_.polyline(b, 7, 1.8f); ras_.fill(rgb565(0x2E140C), 0.55f);
+      }
       continue;
     }
     if (o.style == kFantasy && heights_ && z >= 11) {  // steep ground becomes a drawn mountain
@@ -211,21 +248,29 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
       for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { float v = h_[gj + j][gi + i]; lo = std::min(lo, v); hi = std::max(hi, v); }
       const float across = 4 * 8 * (float)(40075016.686 * geoCosLat(z, y) / (256.0 * (double)(1u << z)));
       const float steep = (hi - lo) / across;
-      if (lo > -9000 && steep > 0.42f && ((cx + cy) & 1) && (h >> 12 & 3)) {
-        float s = std::min(1.f, 0.5f + steep * 0.3f + (h >> 14 & 3) * 0.08f), w = 12 * s, t = 23 * s, bx = cx * C + 13.f + (h >> 16 & 7), by = cy * C + 25.f + (h >> 19 & 3);
-        poly({{bx - w, by}, {bx - w * .35f, by - t * .72f}, {bx, by - t}, {bx + w * .4f, by - t * .6f}, {bx + w, by}}, 0xE2CC98);
-        poly({{bx, by - t}, {bx + w * .4f, by - t * .6f}, {bx + w, by}, {bx + w * .15f, by}, {bx + w * .2f, by - t * .45f}}, 0x9A7448, 0.75f);
-        line({{bx - w, by}, {bx - w * .35f, by - t * .72f}, {bx, by - t}, {bx + w * .4f, by - t * .6f}, {bx + w, by}}, 1.5f, ink);
+      if (lo > -9000 && steep > 0.32f && ((cx + cy) & 1) && (h >> 12 & 3)) {
+        float s = std::min(1.f, 0.55f + steep * 0.35f + (h >> 14 & 3) * 0.08f), w = 12 * s, t = 23 * s, bx = cx * C + 13.f + (h >> 16 & 7), by = cy * C + 25.f + (h >> 19 & 3);
+        // Pen and ink: a blank face to the west, strokes running down the shaded side.
+        const Pt top{bx, by - t}, sh{bx + w * .4f, by - t * .6f}, foot{bx + w, by};
+        poly({{bx - w, by}, {bx - w * .35f, by - t * .72f}, top, sh, foot}, 0xF5ECD2);
+        for (int k = 0; k < 5; k++) {
+          const float q = (k + .5f) / 5, ax = q < .5f ? top.x + (sh.x - top.x) * q * 2 : sh.x + (foot.x - sh.x) * (q * 2 - 1), ay = q < .5f ? top.y + (sh.y - top.y) * q * 2 : sh.y + (foot.y - sh.y) * (q * 2 - 1);
+          line({{ax, ay}, {ax - w * .28f, std::min(by, ay + t * .5f * (1 - q * .5f))}}, 1.1f, ink, .85f);
+        }
+        line({top, {bx - w * .08f, by - t * .62f}, {bx + w * .1f, by - t * .35f}}, 1.1f, ink, .8f);
+        line({{bx - w, by}, {bx - w * .35f, by - t * .72f}, top, sh, foot}, 1.6f, ink);
         continue;
       }
     }
+    if (heights_ && h_[1 + (cy * C + 16) / 8][1 + (cx * C + 16) / 8] > 2400) continue;  // above any forest: shaded ground can look like one
     if (nf >= 4 || (np >= 4 && (h >> 9 & 1))) {
-      if (o.style == kFantasy) {
+      if (o.style != kVice) {  // inked woods, or firs under snow
+        const uint32_t leaf = o.style == kArctic ? 0xFFFFFF : 0xE6DDB4;
         for (int k = 0; k < (nf >= 4 ? 2 : 1); k++) {
           float tx = X + (k ? 7 : -3), ty = Y + (k ? 5 : 0);
           line({{tx, ty + 2}, {tx, ty + 8}}, 1.6f, ink);
-          if (h >> (10 + k) & 1) { poly({{tx, ty - 9}, {tx + 6, ty + 4}, {tx - 6, ty + 4}}, ink); poly({{tx, ty - 6.5f}, {tx + 4, ty + 2.8f}, {tx - 4, ty + 2.8f}}, 0x8E9A56); }
-          else { blob(tx, ty - 2, 6, ink); blob(tx, ty - 2, 4.7f, 0x9BA45E); }
+          if (o.style == kArctic || (h >> (10 + k) & 1)) { poly({{tx, ty - 9}, {tx + 6, ty + 4}, {tx - 6, ty + 4}}, ink); poly({{tx, ty - 6.5f}, {tx + 4, ty + 2.8f}, {tx - 4, ty + 2.8f}}, leaf); line({{tx + 1.5f, ty - 3}, {tx + 3.2f, ty + 2}}, 1.1f, ink, .7f); }
+          else { blob(tx, ty - 2, 6, ink); blob(tx, ty - 2, 4.7f, leaf); line({{tx + .5f, ty + 1}, {tx + 2.6f, ty - .5f}, {tx + 2.8f, ty - 3}}, 1.2f, ink, .75f); }
         }
       } else {
         const float top = Y - 5, lean = (h >> 10 & 1) ? 2.5f : -2.5f, tx = X + lean;
@@ -236,8 +281,8 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
     }
     if (o.style == kFantasy && z <= 15 && nh >= 1 && (h >> 12 & 3)) {
       float bx = X, by = Y + 6;
-      poly({{bx - 6, by}, {bx - 6, by - 7}, {bx + 6, by - 7}, {bx + 6, by}}, 0xEBD9AE);
-      poly({{bx - 8, by - 6}, {bx, by - 14}, {bx + 8, by - 6}}, (h >> 11 & 1) ? 0xA8452E : 0x8A5A2B);
+      poly({{bx - 6, by}, {bx - 6, by - 7}, {bx + 6, by - 7}, {bx + 6, by}}, 0xF5ECD2);
+      poly({{bx - 8, by - 6}, {bx, by - 14}, {bx + 8, by - 6}}, (h >> 11 & 1) ? 0xB0281A : 0x5A4028);
       line({{bx - 6, by - 6}, {bx - 6, by}, {bx + 6, by}, {bx + 6, by - 6}}, 1.2f, ink);
       line({{bx - 8, by - 6}, {bx, by - 14}, {bx + 8, by - 6}, {bx - 8, by - 6}}, 1.2f, ink);
       line({{bx, by}, {bx, by - 4}}, 2.2f, ink);
@@ -329,7 +374,7 @@ bool TileRenderer::render(TileProvider& tp, dem::Provider& dp, int z, uint32_t x
     mvt::eachFeature(*water, [&](const mvt::Feature& f) {
       if (f.type == 1 || !geometry(*water, f)) return;
       if (f.type == 3) {
-        if (o.style == kFantasy) { stroke(P.waterLine, 11.f, 0, 0, 0.16f); stroke(P.waterLine, 6.f, 0, 0, 0.25f); }  // inked shore
+        if (o.style == kFantasy) { stroke(P.waterLine, 14.f, 0, 0, 0.16f); stroke(P.land, 11.5f); stroke(P.waterLine, 8.f, 0, 0, 0.3f); stroke(P.land, 5.5f); }  // inked shore
         if (o.style == kRacer) stroke(P.waterLine, 6.f, 0, 0, 0.3f);
         fillPoly(P.water);
         stroke(P.waterLine, o.style == kTopo ? 1.1f : 1.7f, 0, 0, o.style == kTopo ? 0.7f : 0.95f);
@@ -366,12 +411,15 @@ bool TileRenderer::render(TileProvider& tp, dem::Provider& dp, int z, uint32_t x
         for (auto& p : pts_) { p.x -= lift; p.y -= lift; }
         fillPoly(P.building);
         if (z >= 15) stroke(0xB06AC0, 0.9f, 0, 0, 0.7f);
+      } else if (o.style == kBlueprint || o.style == kTerminal) {  // outlines
+        fillPoly(P.building, 0.7f);
+        if (z >= 15) stroke(o.style == kBlueprint ? 0xBFDBFA : 0x2FBF68, 1.f, 0, 0, 0.75f);
       } else if (o.style == kRacer) {
         if (z >= 16) { fillPoly(P.building, 0.5f); stroke(0x2F5F9A, 1.f, 0, 0, 0.8f); }  // wireframe city
         else fillPoly(P.building, 0.6f);
       } else {
-        fillPoly(o.style == kFantasy && z <= 15 ? 0xDFCB98 : P.building);  // faint: the drawn houses stand for the blocks
-        if (o.style == kFantasy && z >= 16) stroke(0x5A3A1E, 1.1f);
+        fillPoly(o.style == kFantasy && z <= 15 ? 0xF0DFC0 : P.building);  // faint: the drawn houses stand for the blocks
+        if (o.style == kFantasy && z >= 16) stroke(0x24170C, 1.2f);
       }
     });
   decorate(z, x, y, o, px);
@@ -413,7 +461,7 @@ bool TileRenderer::render(TileProvider& tp, dem::Provider& dp, int z, uint32_t x
               if (pass == 0) stroke(P.roadCasing, wide + 3.f, 0, 0, op);
               else { stroke(c == kMinor ? 0xC9A3D6 : P.roadMajor, wide, 0, 0, op); if (c != kMinor && z >= 14) stroke(0xFFE9F5, 1.1f, 7.f, 6.f, 0.9f); }
             } else if (o.style == kFantasy) {  // ink: footways between houses, double lines for the king's roads
-              if (c == kMinor) { if (pass) stroke(0x7A5230, 1.7f * s, 5.f, 2.6f, op); }
+              if (c == kMinor) { if (pass) stroke(0x4A3420, 1.6f * s, 5.f, 2.6f, op); }
               else if (pass == 0) stroke(P.roadCasing, w + 2.2f, 0, 0, op);
               else { stroke(c == kHighway ? P.roadMajor : P.road, w * .85f, 0, 0, op); if (c == kHighway) stroke(P.roadCasing, 1.2f, 4.f, 4.f, op); }
             } else if (pass == 0) stroke(P.roadCasing, w + 1.6f, 0, 0, op);
@@ -500,17 +548,26 @@ bool TileRenderer::render(TileProvider& tp, dem::Provider& dp, int z, uint32_t x
 }
 
 uint32_t landColor(const RenderOptions& o) { return pick(o).land; }
-bool darkMap(const RenderOptions& o) { return o.style == kRacer || o.style == kVice || (o.style == kTopo && o.night); }
+bool darkMap(const RenderOptions& o) { return o.style == kRacer || o.style == kVice || o.style == kBlueprint || o.style == kTerminal || o.style == kMars || (o.style == kTopo && o.night); }
 const LabelColors& labelColors(const RenderOptions& o) {
   static const LabelColors day = {0x2E2A22, 0x5A5345, 0x1F6A97, 0x2F6B2B, 0x8A5B2E, 0xA32716, 0xF8F4E6, 0x7B3FE4, 0xF08A00},
                            night = {0xE9E0C4, 0xB9B198, 0x7CC4E8, 0x9CCB7E, 0xB79468, 0xFF9A6B, 0x141A15, 0x7B3FE4, 0xF08A00},
                            racer = {0xF2F7FF, 0xA9B6CC, 0x4FD0FF, 0x5CFFB0, 0xFFB14A, 0xFF6C9A, 0x05070C, 0x00F0FF, 0x7CFF2E},
                            vice = {0xFFF1FA, 0xE5C3EA, 0x7DF5EC, 0x9CF2B4, 0xFFC58A, 0xFFE27A, 0x24123A, 0x3DF5E6, 0xFFD23F},
-                           fantasy = {0x3A2414, 0x6A4A2C, 0x2F5A55, 0x4C5A20, 0x7A4A20, 0x8E1F14, 0xF1E2B8, 0x5B2A86, 0xB03A12};
+                           fantasy = {0x1E140C, 0xA02818, 0x2A4A58, 0x3E4A1C, 0x6A3E1C, 0xA02818, 0xF3EAD0, 0x5B2A86, 0xB03A12},
+                           blueprint = {0xF4F9FF, 0xBFD8F5, 0xA9DCFF, 0xB6F2C8, 0xFFD9A0, 0xFFB199, 0x0C2E66, 0xFFE94A, 0x7CFF9E},
+                           terminal = {0xB8FFCB, 0x6FD890, 0x5CF2CC, 0x8CFF6A, 0xFFC870, 0xFFB040, 0x020805, 0xFFE066, 0xFF9A2E},
+                           arctic = {0x1E2A38, 0x4E6074, 0x1B5F94, 0x2C6B4A, 0x7A5A3A, 0xB5301C, 0xFFFFFF, 0x7B3FE4, 0xF08A00},
+                           mars = {0xFFF0E0, 0xE8C2A4, 0x9CE0F0, 0xC8E8A0, 0xFFC890, 0xFFD060, 0x3A180E, 0x5CF0FF, 0xE8FF5A};
+
   switch (o.style) {
     case kRacer: return racer;
     case kVice: return vice;
     case kFantasy: return fantasy;
+    case kBlueprint: return blueprint;
+    case kTerminal: return terminal;
+    case kArctic: return arctic;
+    case kMars: return mars;
     default: return o.night ? night : day;
   }
 }
