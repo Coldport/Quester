@@ -37,7 +37,8 @@ static char query[120] = "", mapName[32] = "", wifiHost[80] = "", wifiCode[12] =
 static std::vector<world::Place> places; static bool searching = false, placesArePark = false; static std::string placesNote;
 static int look = 0, hideMask = 0;
 static bool showContours = true, showRelief = true;
-static const char* const kThemeNames[] = {"Trail sign", "Compass", "Street racer", "Vice coast", "Fantasy map"};
+static const char* const kThemeNames[] = {"Trail sign", "Compass", "Street racer", "Vice coast", "Fantasy map", "Blueprint", "Terminal", "Arctic", "Red planet"};
+static constexpr int kThemeCount = IM_ARRAYSIZE(kThemeNames);
 static bool high = false, relief = true, night = false, imperial = false, toSd = true, haveArea = false, removeAsk = false;
 static world::Plan plan; static bool planning = false, planStale = false; static double planAt = 0; static std::atomic<bool> planCancel{false};
 static world::Progress prog; static int phase = 0;  // 0 idle, 1 downloading, 2 sending, 3 updating over the air or cable, 4 installing by cable
@@ -444,19 +445,22 @@ static void trailsTab(const DevState& s) {
   }
 }
 static void saveConfig() { if (FILE* f = fopen((support + "/config").c_str(), "wb")) { fprintf(f, "%s\n%s\n%d %d %d %d %d %d\n", wifiHost, wifiCode, night, imperial, look, hideMask, showContours, showRelief); fclose(f); chmod((support + "/config").c_str(), 0600); } }
-static void loadConfig() { if (FILE* f = fopen((support + "/config").c_str(), "rb")) { auto ln = [&](char* b, int n) { if (!fgets(b, n, f)) *b = 0; b[strcspn(b, "\n")] = 0; }; ln(wifiHost, sizeof wifiHost); ln(wifiCode, sizeof wifiCode); int v[6] = {0, 0, 0, 0, 1, 1}; if (fscanf(f, "%d %d %d %d %d %d", v, v + 1, v + 2, v + 3, v + 4, v + 5) >= 2) { night = v[0]; imperial = v[1]; look = std::clamp(v[2], 0, 4); hideMask = v[3] & 0xFFFF; showContours = v[4]; showRelief = v[5]; } fclose(f); } }
+static void loadConfig() { if (FILE* f = fopen((support + "/config").c_str(), "rb")) { auto ln = [&](char* b, int n) { if (!fgets(b, n, f)) *b = 0; b[strcspn(b, "\n")] = 0; }; ln(wifiHost, sizeof wifiHost); ln(wifiCode, sizeof wifiCode); int v[6] = {0, 0, 0, 0, 1, 1}; if (fscanf(f, "%d %d %d %d %d %d", v, v + 1, v + 2, v + 3, v + 4, v + 5) >= 2) { night = v[0]; imperial = v[1]; look = std::clamp(v[2], 0, kThemeCount - 1); hideMask = v[3] & 0xFFFF; showContours = v[4]; showRelief = v[5]; } fclose(f); } }
 static void applyLook() { RenderOptions o; o.night = night; o.imperial = imperial; o.style = look >= 2 ? (uint8_t)(look - 1) : 0; o.hide = (uint16_t)hideMask; o.contours = showContours; o.relief = showRelief; canvas::setOptions(o); }
-// A small picture of each device theme; click to apply it.
-static bool themeCard(int id, const char* name, bool on, float w) {
+// A small picture of a device theme.
+static void themeCard(int id, float w) {
   ImVec2 p = ImGui::GetCursorScreenPos();
-  ImGui::PushID(id); bool hit = ImGui::InvisibleButton("t", {w, 150}), hov = ImGui::IsItemHovered(); ImGui::PopID();
+  ImGui::Dummy({w, 124});
   auto* d = ImGui::GetWindowDrawList();
-  d->AddRectFilled(p, {p.x + w, p.y + 150}, on ? kMoss : hov ? IM_COL32(96, 63, 38, 255) : kWood, 10);
+  d->AddRectFilled(p, {p.x + w, p.y + 124}, kWood, 10);
   ImVec2 c(p.x + w / 2, p.y + 62);
   struct Mini { uint32_t land, line, road, trail, panel, edge, bat; };
   static const Mini mini[] = {{0xD6E0B4, 0xC09468, 0xFFFFFF, 0xC8321F, 0x4A2F1C, 0x8B6540, 0x7FB069}, {0xD6E0B4, 0xC09468, 0xFFFFFF, 0xC8321F, 0x1C2A38, 0xB08D4F, 0xE5BC68},
                               {0x0B0E16, 0x2C4059, 0xFFE100, 0xFF2D6F, 0x121724, 0x00B8E6, 0xFFE100}, {0x3A2352, 0x9A5CA6, 0xFF6FB5, 0xFFD84D, 0x4A2468, 0xFF6FB5, 0xFFC23D},
-                              {0xEBD9AE, 0xC2A068, 0xC98F4A, 0x8E1F14, 0xE0C890, 0x8A5A2B, 0x9C2F1B}};
+                              {0xEFE4C4, 0xB9A27A, 0x24170C, 0xB0281A, 0xE6D8B0, 0x3A2716, 0x9C2314},
+                              {0x12408A, 0x4E82C4, 0xE6F1FF, 0xFFD866, 0x164A9C, 0xCFE3FB, 0xFFD866}, {0x04100A, 0x1C7A42, 0x5CFF8A, 0xFFC04A, 0x0A2415, 0x2FBF68, 0x5CFF8A},
+                              {0xF2F6FA, 0x9DB8CE, 0x4F8FC9, 0xD8432F, 0xDCE8F1, 0x6F94B5, 0x7FB4D6}, {0x7A3B24, 0xC07A4C, 0xFFD9A0, 0x7CF0E0, 0x5A2616, 0xC9713E, 0xFFB25A}};
+  static_assert(IM_ARRAYSIZE(mini) == kThemeCount, "a picture for every theme");
   auto col = [](uint32_t v) { return IM_COL32(v >> 16, v >> 8 & 255, v & 255, 255); };
   const Mini& m = mini[id];
   ImU32 panel = col(m.panel), edge = col(m.edge), bat = col(m.bat);
@@ -472,22 +476,24 @@ static bool themeCard(int id, const char* name, bool on, float w) {
     d->AddRectFilled({c.x - 24, c.y - 45}, {c.x + 24, c.y - 34}, IM_COL32(12, 19, 14, 235), 6); for (int i = 0; i < 4; i++) d->AddTriangleFilled({c.x + 2 + i * 5.f, c.y - 43}, {c.x - .5f + i * 5.f, c.y - 36}, {c.x + 4.5f + i * 5.f, c.y - 36}, bat);
     d->AddRectFilled({c.x - 20, c.y + 30}, {c.x + 20, c.y + 41}, panel, 6); d->AddRect({c.x - 20, c.y + 30}, {c.x + 20, c.y + 41}, edge, 6);
   }
-  ImVec2 q = fText->CalcTextSizeA(16, 1e4f, 0, name); d->AddText(fText, 16, {c.x - q.x / 2, p.y + 122}, kCream, name);
-  return hit;
 }
 static void lookTab(const DevState& s) {
   static bool was = false;
-  if (s.link && !was) { look = std::clamp(s.theme, 0, 4); hideMask = s.hide; showContours = s.contours; showRelief = s.relief; applyLook(); }  // start from what the device shows
+  if (s.link && !was) { look = std::clamp(s.theme, 0, kThemeCount - 1); hideMask = s.hide; showContours = s.contours; showRelief = s.relief; applyLook(); }  // start from what the device shows
   was = s.link;
   text(fText, 15, kMuted, s.link ? "Changes show here and on your device straight away." : "Changes show here now, and on your device once it is connected.");
   heading("Theme");
   float cw = (ImGui::GetContentRegionAvail().x - 8) / 2;
-  for (int i = 0; i < 5; i++) {
-    if (i % 2) ImGui::SameLine(0, 8);
-    if (!themeCard(i, kThemeNames[i], look == i, cw) || look == i) continue;
+  ImGui::SetNextItemWidth(-1);
+  if (ImGui::BeginCombo("##theme", kThemeNames[look], ImGuiComboFlags_HeightLarge)) {
+    for (int i = 0; i < kThemeCount; i++) {
+      if (!ImGui::Selectable(kThemeNames[i], look == i) || look == i) continue;
     look = i; applyLook(); saveConfig();
     if (s.link) device::setTheme(i, [i](std::string e) { say(e.empty() ? std::string(kThemeNames[i]) + " is on your device" : e); });
+    }
+    ImGui::EndCombo();
   }
+  themeCard(look, ImGui::GetContentRegionAvail().x);
   heading("Show on the map");
   bool ch = false;
   auto row = [&](const char* name, int bit) { bool on = !(hideMask & bit); if (ImGui::Checkbox(name, &on)) { hideMask = on ? hideMask & ~bit : hideMask | bit; ch = true; } };

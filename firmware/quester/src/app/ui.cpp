@@ -71,7 +71,7 @@ void click(lv_obj_t* o, Fn f) {
 }
 lv_obj_t* text(lv_obj_t* p, const lv_font_t* f, uint32_t c, const char* s) {
   lv_obj_t* l = lv_label_create(p);
-  lv_obj_set_style_text_font(l, f, 0);
+  lv_obj_set_style_text_font(l, theme::face(f), 0);
   lv_obj_set_style_text_color(l, C(c), 0);
   lv_label_set_text(l, s);
   return l;
@@ -221,7 +221,8 @@ void loadTheme() {
 // ---------- map ----------
 void buildMap() {
   const bool ring = settings.rim;
-  const int in = ring ? theme::kRing - 4 : 0;  // controls sit inside the compass ring
+  const int in = ring ? settings.rimWidth - 4 : 0;  // controls sit inside the compass ring
+  const int wide = settings.rimWidth - 38, bend = std::max(0, wide / 2);  // a wide ring leaves shorter rows near the top and bottom
   mapScr = lv_obj_create(nullptr);
   lv_obj_remove_flag(mapScr, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(mapScr, lv_color_black(), 0);
@@ -229,7 +230,7 @@ void buildMap() {
   if (ring) theme::compassRing(mapScr);
   hudPill = box(mapScr);
   lv_obj_set_size(hudPill, ring ? 200 : 232, 40);
-  lv_obj_align(hudPill, LV_ALIGN_TOP_MID, 0, ring ? 56 : 14);
+  lv_obj_align(hudPill, LV_ALIGN_TOP_MID, 0, ring ? 56 + wide + bend : 14);
   lv_obj_set_style_radius(hudPill, 20, 0);
   lv_obj_set_style_bg_color(hudPill, C(kInk), 0);
   lv_obj_set_style_bg_opa(hudPill, 225, 0);
@@ -248,7 +249,7 @@ void buildMap() {
 
   hudRec = box(mapScr);
   lv_obj_set_size(hudRec, 196, 52);
-  lv_obj_align(hudRec, LV_ALIGN_BOTTOM_MID, 0, -20 - in);
+  lv_obj_align(hudRec, LV_ALIGN_BOTTOM_MID, 0, -20 - in - (ring ? bend : 0));
   lv_obj_set_style_radius(hudRec, 26, 0);
   lv_obj_set_style_bg_color(hudRec, C(kWood), 0);
   lv_obj_set_style_bg_opa(hudRec, 240, 0);
@@ -277,9 +278,9 @@ void buildMap() {
   click(hudHint, showGetMaps);
 
   hudGuide = box(mapScr);
-  const int gw = ring ? 226 : 290;
+  const int gw = ring ? 226 - wide : 290;
   lv_obj_set_size(hudGuide, gw, 64);
-  lv_obj_align(hudGuide, LV_ALIGN_TOP_MID, 0, ring ? 102 : 60);
+  lv_obj_align(hudGuide, LV_ALIGN_TOP_MID, 0, ring ? 102 + wide + bend : 60);
   lv_obj_set_style_radius(hudGuide, 23, 0);
   lv_obj_set_style_bg_color(hudGuide, C(0x1273E6), 0);
   lv_obj_set_style_bg_opa(hudGuide, 245, 0);
@@ -300,9 +301,9 @@ void buildMap() {
 void updateMap() {
   Fix f = gps::last();
   lv_label_set_text(hudTime, clockText().c_str());
-  lv_obj_set_style_text_color(hudGps, C(f.valid ? (f.hdop < 3 ? 0x8FD16A : kBlaze) : kRed), 0);
+  lv_obj_set_style_text_color(hudGps, C(f.valid ? (f.hdop < 3 ? theme::good() : kBlaze) : kRed), 0);
   lv_obj_invalidate(hudBat);
-  const int in = settings.rim ? theme::kRing - 4 : 0;
+  const int in = settings.rim ? settings.rimWidth - 4 + std::max(0, (settings.rimWidth - 38) / 2) : 0;
   lv_obj_set_style_bg_color(hudFollow, C(mapview::follow() ? kMoss : kWood), 0);
   lv_obj_t* l = lv_obj_get_child(hudRec, 0);
   auto st = recorder::state();
@@ -929,7 +930,7 @@ void showWifi() {
   lastState = (int)st; lastScan = net::scanning(); lastN = net::results().size();
   const char* t = st == State::Online ? "Connected" : st == State::Connecting ? "Connecting" : st == State::Hotspot ? "Hotspot on" : st == State::Off ? "Off" : "Not connected";
   sign(st == State::Off ? IC_WIFI_OFF : IC_WIFI, t, st == State::Off ? "Tap to turn on" : (st == State::Failed ? std::string("Pick a network below") : net::ssid()) + ". Tap to turn off",
-       [] { if (net::state() == State::Off) { net::setEnabled(true); if (settings.networks.empty()) net::scan(); } else net::setEnabled(false); showWifi(); }, st == State::Online || st == State::Hotspot ? 0x8FD16A : kBlaze);
+       [] { if (net::state() == State::Off) { net::setEnabled(true); if (settings.networks.empty()) net::scan(); } else net::setEnabled(false); showWifi(); }, st == State::Online || st == State::Hotspot ? theme::good() : kBlaze);
   if (st == State::Online || st == State::Hotspot) sign(IC_CPU, "Laptop link", "Address and access code", showLink);
   if (st != State::Hotspot) sign(IC_ANTENNA, "Use without Wi-Fi", "Quester makes its own hotspot", [] { net::startHotspot(); showLink(); });
   if (st != State::Off && st != State::Hotspot) {
@@ -1054,22 +1055,65 @@ void showSettings() {
   static bool inside = false;
   page("Settings", [] { inside = false; settings.save(); showMenu(); });
   auto redo = [] { inside = true; settings.save(); showSettings(); };
-  lv_obj_t* r = plank(body, 84);
-  lv_obj_align(text(r, &icon_m, kBlaze, IC_SUN), LV_ALIGN_LEFT_MID, 14, 0);
-  lv_obj_align(text(r, &font_m, kCream, "Brightness"), LV_ALIGN_TOP_LEFT, 64, 8);
-  lv_obj_t* sl = lv_slider_create(r);
-  lv_obj_set_size(sl, 262, 14);
-  lv_obj_align(sl, LV_ALIGN_BOTTOM_LEFT, 70, -17);
-  lv_slider_set_range(sl, 20, 255);
-  lv_slider_set_value(sl, settings.brightness, LV_ANIM_OFF);
-  lv_obj_set_style_bg_color(sl, C(kBlaze), LV_PART_INDICATOR);
-  lv_obj_set_style_bg_color(sl, C(kCream), LV_PART_KNOB);
-  lv_obj_set_style_bg_color(sl, C(kInk), 0);
-  lv_obj_set_ext_click_area(sl, 14);
-  lv_obj_add_event_cb(sl, [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(bright()); }, LV_EVENT_VALUE_CHANGED, nullptr);
+  auto slider = [](const char* icon, const char* name, int lo, int hi, int v) {
+    lv_obj_t* r = plank(body, 84);
+    lv_obj_align(text(r, &icon_m, kBlaze, icon), LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_align(text(r, &font_m, kCream, name), LV_ALIGN_TOP_LEFT, 64, 8);
+    lv_obj_t* sl = lv_slider_create(r);
+    lv_obj_set_size(sl, 262, 14);
+    lv_obj_align(sl, LV_ALIGN_BOTTOM_LEFT, 70, -17);
+    lv_slider_set_range(sl, lo, hi);
+    lv_slider_set_value(sl, v, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(sl, C(kBlaze), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sl, C(kCream), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sl, C(kInk), 0);
+    lv_obj_set_ext_click_area(sl, 14);
+    return sl;
+  };
+  lv_obj_add_event_cb(slider(IC_SUN, "Brightness", 20, 255, settings.brightness), [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(bright()); }, LV_EVENT_VALUE_CHANGED, nullptr);
   auto flip = [redo](bool Settings::*m, bool map) { return [=] { settings.*m = !(settings.*m); if (map) mapview::reloadStyle(); redo(); }; };
-  sign(IC_COMPASS, std::string("Theme: ") + theme::palette(settings.theme).name, "Tap to change", [] { settings.save(); setTheme((settings.theme + 1) % theme::Count); });
+  lv_obj_t* tr = plank(body, 84);
+  lv_obj_align(text(tr, &icon_m, kBlaze, IC_MAP_2), LV_ALIGN_LEFT_MID, 14, 0);
+  lv_obj_align(text(tr, &font_s, kMuted, "Theme"), LV_ALIGN_TOP_LEFT, 66, 6);
+  lv_obj_t* dd = lv_dropdown_create(tr);
+  std::string names;
+  for (int i = 0; i < theme::Count; i++) names += std::string(i ? "\n" : "") + theme::palette(i).name;
+  lv_dropdown_set_options(dd, names.c_str());
+  lv_dropdown_set_selected(dd, settings.theme);
+  lv_dropdown_set_symbol(dd, IC_CHEVRON_RIGHT);
+  lv_obj_set_size(dd, 292, 46);
+  lv_obj_align(dd, LV_ALIGN_BOTTOM_LEFT, 62, -6);
+  lv_obj_t* dl = lv_dropdown_get_list(dd);
+  for (lv_obj_t* o : {dd, dl}) {
+    lv_obj_set_style_text_font(o, theme::face(&font_m), 0);
+    lv_obj_set_style_text_color(o, C(kCream), 0);
+    lv_obj_set_style_bg_color(o, C(o == dd ? kInk : kWood), 0);
+    lv_obj_set_style_bg_opa(o, 255, 0);
+    lv_obj_set_style_border_color(o, C(kEdge), 0);
+    lv_obj_set_style_border_width(o, 2, 0);
+    lv_obj_set_style_radius(o, 12, 0);
+    lv_obj_set_style_shadow_width(o, 0, 0);
+  }
+  lv_obj_set_style_pad_ver(dd, 7, 0);
+  lv_obj_set_style_text_font(dd, &icon_s, LV_PART_INDICATOR);
+  lv_obj_set_style_text_color(dd, C(kBlaze), LV_PART_INDICATOR);
+  lv_obj_set_style_text_line_space(dl, 18, 0);
+  lv_obj_set_style_max_height(dl, 236, 0);
+  for (auto st : {LV_STATE_CHECKED, LV_STATE_PRESSED, (lv_state_t)(LV_STATE_CHECKED | LV_STATE_PRESSED)}) {
+    lv_obj_set_style_bg_color(dl, C(kBlaze), LV_PART_SELECTED | st);
+    lv_obj_set_style_text_color(dl, C(kInk), LV_PART_SELECTED | st);
+  }
+  lv_obj_add_event_cb(dd, [](lv_event_t* e) { settings.save(); setTheme((int)lv_dropdown_get_selected((lv_obj_t*)lv_event_get_target(e))); }, LV_EVENT_VALUE_CHANGED, nullptr);
   sign(IC_COMPASS, settings.rim ? "Compass rim on" : "Compass rim off", "Around the map, in every theme", [redo] { settings.rim = !settings.rim; rebuildMap(); redo(); });
+  if (settings.rim) lv_obj_add_event_cb(slider(IC_COMPASS, "Rim thickness", theme::kRimMin, theme::kRimMax, settings.rimWidth), [](lv_event_t* e) {
+    static lv_obj_t* sample = nullptr;  // the ring itself, around this page, while the finger is on the slider
+    lv_event_code_t c = lv_event_get_code(e);
+    lv_obj_t* o = (lv_obj_t*)lv_event_get_target(e);
+    if (c == LV_EVENT_PRESSED) sample = theme::compassRing(lv_obj_get_screen(o));
+    else if (c == LV_EVENT_VALUE_CHANGED) { settings.rimWidth = (uint8_t)lv_slider_get_value(o); if (sample) lv_obj_invalidate(sample); }
+    else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) { if (sample) { lv_obj_delete(sample); sample = nullptr; } settings.save(); rebuildMap(); }
+    else if (c == LV_EVENT_DELETE) sample = nullptr;
+  }, LV_EVENT_ALL, nullptr);
   if (theme::mapStyle(settings.theme) == 0) sign(settings.night ? IC_MOON : IC_SUN, settings.night ? "Night map" : "Day map", "Night saves battery", flip(&Settings::night, true));
   sign(IC_RULER_2, settings.imperial ? "Miles and feet" : "Kilometres and metres", "", flip(&Settings::imperial, true));
   sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
@@ -1135,7 +1179,7 @@ void showKeyboard(const char* title, const std::string& init, bool secret, std::
   lv_obj_set_style_border_width(m, 0, 0);
   lv_obj_set_style_pad_all(m, 2, 0);
   lv_obj_set_style_pad_gap(m, 5, 0);
-  lv_obj_set_style_text_font(m, &font_m, LV_PART_ITEMS);
+  lv_obj_set_style_text_font(m, theme::face(&font_m), LV_PART_ITEMS);
   lv_obj_set_style_text_color(m, C(kCream), LV_PART_ITEMS);
   lv_obj_set_style_bg_color(m, C(kWood), LV_PART_ITEMS);
   lv_obj_set_style_bg_color(m, C(kBlaze), (lv_style_selector_t)((uint32_t)LV_PART_ITEMS | (uint32_t)LV_STATE_PRESSED));
@@ -1361,6 +1405,9 @@ void loop() {
     auto s = compass::state();
     float d = s.valid ? trueHeading(s) : 0;
     theme::setHeading(s.mag >= 2, s.valid && s.mag >= 1, d);
+    Fix f = gps::last();
+    const bool aim = (f.lat != 0 || f.lon != 0) && guide::info().active;
+    theme::setTarget(aim, aim ? geo::bearing(f.lat, f.lon, guide::goalAt().lat, guide::goalAt().lon) : 0);
   }
   static lv_obj_t *busy = nullptr, *busyText = nullptr;
   int rx = ota::percent() >= 0 ? ota::percent() : console::receiving();
@@ -1416,7 +1463,7 @@ void loop() {
 }
 
 void setTheme(int id) { themeWanted = id; }
-void setRim(bool on) { if (settings.rim != on) { settings.rim = on; settings.save(); rebuildMap(); } }
+void setRim(bool on, int width) { if (width) settings.rimWidth = (uint8_t)std::min(std::max(width, theme::kRimMin), theme::kRimMax); if (settings.rim != on || width) { settings.rim = on; settings.save(); rebuildMap(); } }
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
 void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
 bool awake() { return screenOn; }

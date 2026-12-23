@@ -222,6 +222,17 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Quester: files made while building or by the editor. build/ and dist/ are listed above.
+*.o
+*.elf
+*.map
+compile_commands.json
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+.vscode/
+~$*
+
 # Quester
 backups/*.bin
 library/lvgl/

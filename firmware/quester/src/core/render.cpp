@@ -124,7 +124,7 @@ void TileRenderer::terrain(dem::Provider& dp, int z, uint32_t x, uint32_t y, con
         sh[j - 1][i - 1] = v;
       }
     const uint16_t dark = rgb565(night ? 0x000000 : o.style == kFantasy ? 0x4A3420 : 0x3B3A55), light = rgb565(o.style == kVice ? 0xFF9AD0 : o.style == kMars ? 0xE09A66 : o.style == kBlueprint ? 0x7FB0F0 : night ? 0x6E7F73 : 0xFFFFFF);
-    const float kd = night ? 30.f : 24.f, kl = night ? 16.f : 40.f;
+    const float kd = night ? 30.f : o.style == kFantasy ? 13.f : 24.f, kl = night ? 16.f : 40.f;
     for (int cy = 0; cy < 256 / kStep; cy++)
       for (int cx = 0; cx < 256 / kStep; cx++) {
         float a = sh[cy][cx], b = sh[cy][cx + 1], c = sh[cy + 1][cx], d = sh[cy + 1][cx + 1];

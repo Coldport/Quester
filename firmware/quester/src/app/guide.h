@@ -29,6 +29,7 @@ struct Info {
   float stepIn = 0;
 };
 Info info();
+geo::LatLon goalAt();         // where it leads; only while active
 size_t nextStep();                            // index into steps()
 const std::vector<route::Step>& steps();      // UI task
 uint32_t spareStack();
