@@ -6,6 +6,7 @@
 #include <ctime>
 #include <list>
 #include <map>
+#include <set>
 #include <thread>
 #include "../../firmware/quester/src/core/geo.h"
 #include "../../firmware/quester/src/core/inflate.h"
@@ -169,19 +170,32 @@ bool parks(const Area& v, std::vector<Place>& out) {
 }
 
 // ---- offline map builder ----
+std::string cacheDir() { return cache; }
 struct Blob { uint64_t remote; uint32_t len; uint64_t local; };
 struct Layout { std::vector<pmtiles::Entry> entries; std::vector<Blob> blobs; std::vector<dem::IndexEntry> dems; pmtiles::Header h; uint64_t data = 0; uint32_t tiles = 0; std::string url; };
 static constexpr int kMinZ = 7;
 static constexpr uint64_t kDem = 17500;
 
-static std::string survey(const Area& a, int maxZ, bool relief, std::atomic<bool>& cancel, Layout& L) {
+static std::string survey(const Area& a, int maxZ, bool relief, std::atomic<bool>& cancel, Layout& L, const Along& along) {
   auto p = geo::toWorld(a.n, a.w), q = geo::toWorld(a.s, a.e);
   uint32_t x0, y0, x1, y1;
   auto range = [&](int z) { double n = 1u << z; auto c = [&](double v) { return (uint32_t)std::min(std::max(v * n, 0.0), n - 1); }; x0 = c(p.x); y0 = c(p.y); x1 = c(q.x); y1 = c(q.y); };
   std::vector<uint64_t> ids; uint64_t cnt = 0;
-  for (int z = kMinZ; z <= maxZ; z++) { range(z); cnt += (uint64_t)(x1 - x0 + 1) * (y1 - y0 + 1); }
-  if (cnt > 200000) return "That area is too large. Shrink it or turn off high detail";
-  for (int z = kMinZ; z <= maxZ; z++) { range(z); for (uint32_t x = x0; x <= x1; x++) for (uint32_t y = y0; y <= y1; y++) ids.push_back(pmtiles::tileId(z, x, y)); }
+  // About 800 m to each side of the line; coarse levels are taken whole so the map has no holes when zoomed out.
+  std::set<std::pair<uint32_t, uint32_t>> strip;
+  if (!along.empty()) {
+    const double n = 1u << maxZ, r = 800 / (geo::kEquator * std::cos((a.s + a.n) / 2 * geo::kPi / 180)) * n;
+    for (size_t i = 0; i < along.size(); i++) {
+      auto u = geo::toWorld(along[i ? i - 1 : 0].lat, along[i ? i - 1 : 0].lon), v = geo::toWorld(along[i].lat, along[i].lon);
+      const int steps = 1 + (int)(std::hypot(v.x - u.x, v.y - u.y) * n * 2);
+      for (int k = 0; k <= steps; k++) { const double x = (u.x + (v.x - u.x) * k / steps) * n, y = (u.y + (v.y - u.y) * k / steps) * n; for (int ty = (int)std::floor(y - r); ty <= (int)std::floor(y + r); ty++) for (int tx = (int)std::floor(x - r); tx <= (int)std::floor(x + r); tx++) if (tx >= 0 && ty >= 0 && tx < n && ty < n) strip.insert({(uint32_t)tx, (uint32_t)ty}); }
+    }
+  }
+  const int whole = strip.empty() ? maxZ : 11;
+  for (int z = kMinZ; z <= whole; z++) { range(z); cnt += (uint64_t)(x1 - x0 + 1) * (y1 - y0 + 1); }
+  if (cnt + strip.size() * 3 / 2 > 200000) return "That area is too large. Shrink it or turn off high detail";
+  for (int z = kMinZ; z <= whole; z++) { range(z); for (uint32_t x = x0; x <= x1; x++) for (uint32_t y = y0; y <= y1; y++) ids.push_back(pmtiles::tileId(z, x, y)); }
+  for (int z = maxZ; z > whole; z--) { std::set<std::pair<uint32_t, uint32_t>> up; for (auto& t : strip) up.insert({t.first >> (maxZ - z), t.second >> (maxZ - z)}); for (auto& t : up) ids.push_back(pmtiles::tileId(z, t.first, t.second)); }
   std::sort(ids.begin(), ids.end());
   for (size_t i = 0; i < ids.size();) {
     std::lock_guard<std::mutex> g(planetMx);  // in short batches so the map view stays live
@@ -203,19 +217,19 @@ static std::string survey(const Area& a, int maxZ, bool relief, std::atomic<bool
   L.tiles = (uint32_t)L.entries.size();
   L.h.minZoom = kMinZ; L.h.maxZoom = (uint8_t)maxZ; L.h.dataLen = L.data;
   L.h.minLat = a.s; L.h.maxLat = a.n; L.h.minLon = a.w; L.h.maxLon = a.e;
-  if (relief) { range(dem::kZoom); for (uint32_t y = y0; y <= y1; y++) for (uint32_t x = x0; x <= x1; x++) L.dems.push_back({(uint16_t)x, (uint16_t)y, 0, 0}); }
+  if (relief) { std::set<std::pair<uint32_t, uint32_t>> on; for (auto& t : strip) on.insert({t.first >> (maxZ - dem::kZoom), t.second >> (maxZ - dem::kZoom)}); range(dem::kZoom); for (uint32_t y = y0; y <= y1; y++) for (uint32_t x = x0; x <= x1; x++) if (on.empty() || on.count({x, y})) L.dems.push_back({(uint16_t)x, (uint16_t)y, 0, 0}); }
   return "";
 }
-Plan measure(const Area& a, int maxZ, bool relief, std::atomic<bool>& cancel) {
+Plan measure(const Area& a, int maxZ, bool relief, std::atomic<bool>& cancel, const Along& along) {
   Layout L; Plan p;
-  p.error = survey(a, maxZ, relief, cancel, L);
+  p.error = survey(a, maxZ, relief, cancel, L, along);
   p.tiles = L.tiles;
   p.bytes = L.data + L.entries.size() * 7 + L.dems.size() * kDem;
   return p;
 }
-std::string build(const Area& a, int maxZ, bool relief, const std::string& name, const std::string& base, Progress& P) {
+std::string build(const Area& a, int maxZ, bool relief, const std::string& name, const std::string& base, Progress& P, const Along& along) {
   Layout L;
-  std::string e = survey(a, maxZ, relief, P.cancel, L);
+  std::string e = survey(a, maxZ, relief, P.cancel, L, along);
   if (!e.empty()) return e;
   auto prefix = pmtiles::buildPrefix(L.entries, L.h, "{\"name\":\"" + name + "\",\"attribution\":\"OpenStreetMap contributors, Protomaps\"}");
   P.total = prefix.size() + L.data + L.dems.size() * kDem;

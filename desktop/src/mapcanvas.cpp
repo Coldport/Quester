@@ -117,14 +117,25 @@ void draw(ImVec2 pos, ImVec2 size, float density, ImFont* font, ImFont* icons, b
       overlay.areaChanged = true;
     }
   }
+  static float moved = 0;
+  if (ImGui::IsItemActivated()) moved = 0;
+  if (ImGui::IsItemActive()) moved += std::fabs(io.MouseDelta.x) + std::fabs(io.MouseDelta.y);
+  if (overlay.picking && hover) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  if (overlay.picking && interactive && ImGui::IsItemDeactivated() && moved < 6) {
+    double s = worldPx();
+    auto g = geo::toLatLon(std::clamp(cx + (io.MousePos.x - mid.x) / s, 0.0, 1.0), std::clamp(cy + (io.MousePos.y - mid.y) / s, 0.0, 1.0));
+    (overlay.picking == 1 ? overlay.start : overlay.target) = {true, g.lat, g.lon};
+    overlay.picked = true;
+  }
   auto zoomAt = [&](float z) {
+
     z = std::clamp(z, 2.f, 17.5f);
     double s = worldPx(), wx = cx + (io.MousePos.x - mid.x) / s, wy = cy + (io.MousePos.y - mid.y) / s;
     zoom = z; s = worldPx();
     cx = std::clamp(wx - (io.MousePos.x - mid.x) / s, 0.0, 1.0); cy = std::clamp(wy - (io.MousePos.y - mid.y) / s, 0.0, 1.0);
   };
   if (hover && io.MouseWheel) target = std::clamp(target + io.MouseWheel * .35f, 2.f, 17.5f);
-  if (hover && ImGui::IsMouseDoubleClicked(0) && grab < 0) target = std::min(target + 1, 17.5f);
+  if (hover && ImGui::IsMouseDoubleClicked(0) && grab < 0 && !overlay.picking) target = std::min(target + 1, 17.5f);
   if (std::fabs(target - zoom) > .003f) zoomAt(zoom + (target - zoom) * std::min(1.f, io.DeltaTime * 14)); else zoom = target;
 
   d->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), true);
@@ -186,7 +197,15 @@ void draw(ImVec2 pos, ImVec2 size, float density, ImFont* font, ImFont* icons, b
     for (auto& t : overlay.trail) { if (t.gap) flush(); auto p = toScreen(t.lat, t.lon); if (line.empty() || hypotf(p.x - line.back().x, p.y - line.back().y) > 1.5f) line.push_back(p); }
     flush();
   }
-  if (overlay.haveDevice) { auto p = toScreen(overlay.devLat, overlay.devLon); d->AddCircleFilled(p, 10, IM_COL32_WHITE); d->AddCircleFilled(p, 7, IM_COL32(18, 115, 230, 255)); }
+  for (int i = 0; i < 2; i++) {
+    const Pin& p = i ? overlay.target : overlay.start;
+    if (!p.on) continue;
+    auto c = toScreen(p.lat, p.lon);
+    d->AddCircleFilled(c, 15, IM_COL32_WHITE); d->AddCircleFilled(c, 12, i ? IM_COL32(217, 72, 43, 255) : IM_COL32(79, 127, 63, 255));
+    d->AddText(icons, 15, {c.x - 7.5f, c.y - 7.5f}, IM_COL32_WHITE, i ? IC_FLAG : IC_MAP_PIN);
+  }
+  if (overlay.haveDevice) {
+ auto p = toScreen(overlay.devLat, overlay.devLon); d->AddCircleFilled(p, 10, IM_COL32_WHITE); d->AddCircleFilled(p, 7, IM_COL32(18, 115, 230, 255)); }
   if (overlay.showArea) {
     ImVec2 h[5]; handles(h);
     ImU32 shade = IM_COL32(24, 40, 30, 90), red = IM_COL32(217, 72, 43, 255);

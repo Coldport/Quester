@@ -15,6 +15,11 @@ void fit(const world::Area& a);
 world::Area view(float inset = 0);  // visible bounds, shrunk by a fraction
 void setOptions(const RenderOptions& o);
 bool loading();
-struct Overlay { bool showArea = false; world::Area area; bool areaChanged = false; std::vector<GeoPt> trail; bool haveDevice = false; double devLat = 0, devLon = 0; std::vector<world::Area> installed; };
+struct Pin { bool on = false; double lat = 0, lon = 0; };
+struct Overlay {
+  Pin start, target;                 // the planned route
+  int picking = 0;                   // 1 start, 2 target: the next click on the map sets it
+  bool picked = false;
+  bool showArea = false; world::Area area; bool areaChanged = false; std::vector<GeoPt> trail; bool haveDevice = false; double devLat = 0, devLon = 0; std::vector<world::Area> installed; };
 extern Overlay overlay;
 }

@@ -404,7 +404,7 @@ Result attempt(const Tools& tools, Mode mode, geo::LatLon from, geo::LatLon to, 
   res.meters = geo::distance(from.lat, from.lon, to.lat, to.lon);
   res.seconds = res.meters / topSpeed(mode);
   if (res.meters > kMaxMeters[mode]) return res;
-  Graph g{tools, mode, res.meters > (mode == Drive ? 6000 : 15000) && mode >= Bike, allRoads, {toPos(from), toPos(to)}, geo::kEquator * std::cos((from.lat + to.lat) / 2 * geo::kPi / 180) / kWorld, {}, {}, {}};
+  Graph g{tools, mode, res.meters > (mode == Drive ? 6000 : 15000) && mode >= Bike, allRoads, {toPos(from), toPos(to)}, geo::kEquator * std::cos((from.lat + to.lat) / 2 * geo::kPi / 180) / kWorld};
   const uint32_t a = g.attach(toPos(from)), b = a == kNone ? kNone : g.attach(toPos(to));
   if (b == kNone) { res.stopped = g.full; return res; }
   const Pos goal = g.nodes[b].p;
