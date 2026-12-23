@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Quester
+Comment=Offline maps for your hiking device
+Exec=/opt/quester/quester
+Icon=applications-internet
+Categories=Utility;Maps;

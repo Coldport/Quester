@@ -1,0 +1,2 @@
+# Let the person at the computer use the device without being in the dialout group, and keep ModemManager off it.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
