@@ -128,8 +128,8 @@ struct Finder {
 
 std::vector<Place> find(const TileFn& tile, Kind kind, double lat, double lon, const std::function<bool(const std::vector<Place>&)>& more) {
   Finder f{kind, lat, lon, {}};
-  const int z = kind == Towns ? 12 : 15;  // small places only exist in the most detailed tiles
-  const int rings = kind == Towns ? 6 : 12;
+  const int z = kind == Towns ? 12 : kind == Peaks ? 14 : 15;  // peaks are all in the coarser tiles too; small parks are not
+  const int rings = z == 15 ? 12 : 6;
   auto w = geo::toWorld(lat, lon);
   const double n = (double)(1 << z), size = geo::kEquator * std::cos(lat * geo::kPi / 180) / n;
   const int cx = (int)(w.x * n), cy = (int)(w.y * n);
