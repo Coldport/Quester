@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <cmath>
 #include <queue>
-#include <unordered_map>
 #include "mvt.h"
 
 namespace route {
@@ -14,7 +13,7 @@ constexpr float kInf = 1e30f;
 
 struct Pos { int32_t x, y; };
 struct Pt2 { float x, y; };
-struct Node { Pos p; uint32_t first = kNone; bool border = false; };
+struct Node { Pos p; uint32_t first = kNone, sameCell = kNone; bool border = false; };
 // Edges are stored as pairs: e and e^1 are the two directions. Bends between the ends are kept once, in the even one's order.
 struct Edge { uint32_t to, next, bends; uint32_t count; float len, cost; };
 
@@ -22,7 +21,7 @@ struct Edge { uint32_t to, next, bends; uint32_t count; float len, cost; };
 float effort(std::string_view k, std::string_view d, std::string_view access) {
   if (access == "no") return 0;
   float f = 0;
-  if (k == "path") f = d == "sidewalk" || d == "crossing" ? 0 : d == "steps" ? 1.3f : 1.f;  // sidewalks repeat the street beside them
+  if (k == "path") f = d == "sidewalk" || d == "crossing" ? 0 : d == "via_ferrata" ? 0 : d == "steps" ? 1.3f : 1.f;  // sidewalks repeat the street beside them
   else if (k == "minor_road") f = 1.1f;
   else if (k == "major_road") f = 1.3f;
   else if (k == "highway" && d == "trunk") f = 2.f;
@@ -36,25 +35,25 @@ struct Graph {
   std::vector<Node> nodes;
   std::vector<Edge> edges;
   std::vector<Pos> bends;
-  std::unordered_multimap<uint32_t, uint32_t> where;  // coarse cell to node
+  std::vector<uint32_t> cells = std::vector<uint32_t>(4096, kNone);  // first node per hashed cell; one block, because small ones would use up internal memory
   std::vector<uint64_t> asked, loaded;
   bool full = false;
 
   float meters(Pos a, Pos b) const { return (float)(std::hypot((double)a.x - b.x, (double)a.y - b.y) * unit); }
-  static uint32_t cell(int32_t x, int32_t y) { return (uint32_t)(x >> 4) * 73856093u ^ (uint32_t)(y >> 4) * 19349663u; }
+  static uint32_t cell(int32_t x, int32_t y) { uint32_t h = (uint32_t)(x >> 4) * 73856093u ^ (uint32_t)(y >> 4) * 19349663u; return (h ^ h >> 15) & 4095; }
   uint32_t node(Pos p, int reach) {
     uint32_t best = kNone;
     double bd = reach * (double)reach + 0.5;
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-      auto r = where.equal_range(cell(p.x + i * 16, p.y + j * 16));
-      for (auto it = r.first; it != r.second; ++it) {
-        double dx = nodes[it->second].p.x - p.x, dy = nodes[it->second].p.y - p.y, d = dx * dx + dy * dy;
-        if (d < bd) { bd = d; best = it->second; }
+      for (uint32_t n = cells[cell(p.x + i * 16, p.y + j * 16)]; n != kNone; n = nodes[n].sameCell) {
+        double dx = nodes[n].p.x - p.x, dy = nodes[n].p.y - p.y, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = n; }
       }
     }
     if (best != kNone) return best;
-    nodes.push_back({p});
-    where.emplace(cell(p.x, p.y), (uint32_t)nodes.size() - 1);
+    uint32_t& head = cells[cell(p.x, p.y)];
+    nodes.push_back({p, kNone, head});
+    head = (uint32_t)nodes.size() - 1;
     return (uint32_t)nodes.size() - 1;
   }
   void connect(uint32_t a, uint32_t b, const Pos* mid, uint32_t n, float factor) {
@@ -259,7 +258,7 @@ Result find(const TileFn& tile, geo::LatLon from, geo::LatLon to, const std::fun
   res.points = {from, to};
   res.meters = geo::distance(from.lat, from.lon, to.lat, to.lon);
   if (res.meters > 60000) return res;
-  Graph g{tile, room, geo::kEquator * std::cos((from.lat + to.lat) / 2 * geo::kPi / 180) / kWorld, {}, {}, {}, {}, {}, {}};
+  Graph g{tile, room, geo::kEquator * std::cos((from.lat + to.lat) / 2 * geo::kPi / 180) / kWorld};
   const uint32_t a = g.attach(toPos(from)), b = a == kNone ? kNone : g.attach(toPos(to));
   if (b == kNone) { res.stopped = g.full; return res; }
   const Pos goal = g.nodes[b].p;

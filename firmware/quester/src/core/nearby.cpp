@@ -113,7 +113,7 @@ struct Finder {
           if (name.empty()) name = text(f.get(l, rk));
           const bool path = k == "path";
           if (kind == Trails) {
-            if (!path || d == "sidewalk" || d == "crossing" || d == "driveway" || d == "service" || d == "pedestrian" || (d == "steps" && name.empty()) || (d == "footway" && name.empty())) return;
+            if (!path || d == "via_ferrata" || d == "sidewalk" || d == "crossing" || d == "driveway" || d == "service" || d == "pedestrian" || (d == "steps" && name.empty()) || (d == "footway" && name.empty())) return;
             if (nearest(f, bx, by)) add(name, d == "track" ? "Track" : d == "cycleway" ? "Cycle path" : "Trail", bx, by);
           } else if (k == "minor_road" || k == "major_road" || k == "highway") {
             if (d == "service" && name.empty()) return;

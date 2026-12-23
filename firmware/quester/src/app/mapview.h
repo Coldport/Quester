@@ -2,6 +2,8 @@
 #pragma once
 #include <lvgl.h>
 #include <string>
+#include <vector>
+#include "../core/geo.h"
 namespace mapview {
 bool begin();
 lv_obj_t* create(lv_obj_t* parent);
@@ -17,6 +19,8 @@ void reloadStyle();                // theme, units or installed maps changed
 bool coveredHere();                // is there map data at the centre?
 bool showRoute(const std::string& gpxPath);
 void clearRoute();
+void showPath(const std::vector<geo::LatLon>& p, bool straight, bool fit);  // the way to a chosen place; straight draws it broken
+void clearPath();
 std::string route();
 float metersPerPx();
 struct Perf { uint32_t tiles, lastMs, avgMs; };

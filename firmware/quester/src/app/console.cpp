@@ -12,6 +12,7 @@
 #include "../hal/gps.h"
 #include "../hal/storage.h"
 #include "download.h"
+#include "guide.h"
 #include "maps.h"
 #include "mapview.h"
 #include "net.h"
@@ -148,6 +149,12 @@ static void run(char* l) {
     if (f) fclose(f);
     Serial.printf("speed ok=%d write=%lu KB/s read=%lu KB/s\n", ok, 1024000ul / std::max<uint32_t>(w, 1), 1024000ul / std::max<uint32_t>(millis() - t, 1));
     unlink(p.c_str());
+  }
+  else if (!strcmp(c, "goto")) { auto v = guide::results(); if (x < 0) guide::stop(); else if ((size_t)x < v.size()) guide::go(v[(size_t)x]); }
+  else if (!strcmp(c, "guide")) {
+    auto v = guide::results(); auto i = guide::info();
+    for (size_t k = 0; k < v.size(); k++) Serial.printf("place %u %.0fm %s %s [%s]\n", (unsigned)k, v[k].dist, nearby::direction(v[k].bearing), v[k].name.c_str(), v[k].what.c_str());
+    Serial.printf("guide searching=%d routing=%d active=%d mapped=%d arrived=%d left=%.0f off=%.0f stack=%lu\n", guide::searching(), guide::routing(), i.active, i.mapped, i.arrived, i.left, i.offPath, (unsigned long)guide::spareStack());
   }
   else if (!strcmp(c, "theme")) ui::setTheme((int)x);
   else if (!strcmp(c, "night")) { settings.night = x > 0; mapview::reloadStyle(); }
