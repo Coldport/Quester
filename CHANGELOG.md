@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0
+
+- Start to target: routes for walking, hiking, biking, driving and public transport, with turn by turn directions, on the laptop and on the device. The device works them out offline.
+- Driving follows one-way streets. Biking prefers cycle paths and quiet roads. Hiking prefers trails and avoids needless climbing.
+- Public transport uses lines and stops from OpenStreetMap, saved with a map. They can be added to a map that is already on the device.
+- The laptop app sends a route together with a map of the strip along it.
+- Roads are now joined correctly across map tile edges, which could make Find take a detour.
+- Running short of memory no longer restarts the device.
+
+Known limits
+
+- Public transport has usual intervals, not timetables. Night lines are left out.
+- Driving knows no traffic and no turn bans.
+- Very long or dense trips can be too large for the device. Plan those on the laptop and send them.
+
 ## 1.1.0
 
 - Find: a button in the middle of the main screen lists the closest water, trails, roads, towns, shelter, food, help, toilets, parking, transit, parks, peaks and views from the maps on the device.

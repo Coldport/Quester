@@ -74,7 +74,7 @@ static void work(void*) {
       t.tile = tile;
       t.more = [](float d) { pct = std::max<int>(pct, (int)(d * 99)); vTaskDelay(1); return !halt.load(); };
       t.room = [](size_t need) { return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > 450000 + need && heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > need; };
-      t.haste = 1.3f;
+      t.haste = m == route::Drive ? 2.f : 1.3f;
       t.height = [](double la, double lo) { return maps.elevation(la, lo); };
       std::string why;
       route::Result res;
