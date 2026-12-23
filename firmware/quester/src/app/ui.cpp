@@ -227,7 +227,7 @@ void buildMap() {
   lv_obj_remove_flag(mapScr, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(mapScr, lv_color_black(), 0);
   mapview::create(mapScr);
-  if (ring) theme::compassRing(mapScr);
+  if (ring) theme::compassRing(mapScr, true);
   hudPill = box(mapScr);
   lv_obj_set_size(hudPill, ring ? 200 : 232, 40);
   lv_obj_align(hudPill, LV_ALIGN_TOP_MID, 0, ring ? 56 + wide + bend : 14);
@@ -1117,6 +1117,7 @@ void showSettings() {
     else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) { if (sample) { lv_obj_delete(sample); sample = nullptr; } settings.save(); rebuildMap(); }
     else if (c == LV_EVENT_DELETE) sample = nullptr;
   }, LV_EVENT_ALL, nullptr);
+  sign(IC_NAVIGATION, settings.turnMap ? "Map turns with you" : "North stays up", "Turning needs the compass", flip(&Settings::turnMap, false));
   if (theme::mapStyle(settings.theme) == 0) sign(settings.night ? IC_MOON : IC_SUN, settings.night ? "Night map" : "Day map", "Night saves battery", flip(&Settings::night, true));
   sign(IC_RULER_2, settings.imperial ? "Miles and feet" : "Kilometres and metres", "", flip(&Settings::imperial, true));
   sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
@@ -1215,8 +1216,11 @@ board::Touch touch;
 bool screenOn = true, swallow = false;
 uint32_t lastPower = 0;
 
+uint32_t refrAt = 0, refrMs = 0, sendUs = 0, sentUs = 0;  // how long the last refresh took, and how much of it was sending
 void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+  const uint32_t t = micros();
   if (screenOn) board::flush(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), (uint16_t*)px);
+  sendUs += micros() - t;
   lv_display_flush_ready(d);
 }
 // Edge swipes: up from the bottom opens the menu, down from the top turns the display off when
@@ -1346,6 +1350,8 @@ bool begin() {
   lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
   lv_display_set_buffers(d, b, nullptr, kBuf, LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(d, flushCb);
+  lv_display_add_event_cb(d, [](lv_event_t*) { refrAt = millis(); sendUs = 0; }, LV_EVENT_REFR_START, nullptr);
+  lv_display_add_event_cb(d, [](lv_event_t*) { if (sendUs) { refrMs = millis() - refrAt; sentUs = sendUs; } }, LV_EVENT_REFR_READY, nullptr);
   lv_display_add_event_cb(d, [](lv_event_t* e) {
     auto* a = (lv_area_t*)lv_event_get_param(e);  // the panel only accepts even-aligned windows
     a->x1 &= ~1; a->y1 &= ~1; a->x2 |= 1; a->y2 |= 1;
@@ -1407,7 +1413,15 @@ void loop() {
     lastTurn = now;
     auto s = compass::state();
     float d = s.valid ? trueHeading(s) : 0;
-    theme::setHeading(s.mag >= 2, s.valid && s.mag >= 1, d);
+    // The rim and the map always turn together. A short gap in the readings, as after waking, does not swing them back to north.
+    static int gap = 0;
+    static bool turns = settings.turnMap, known = false;
+    const bool ok = s.valid && s.mag >= 1;
+    gap = ok ? 0 : gap + 1;
+    if (ok || !s.present || gap > 30) {
+      if (theme::setHeading(s.mag >= 2, ok, d) || turns != settings.turnMap || known != ok) mapview::setTurn(ok && settings.turnMap ? d : 0);
+      turns = settings.turnMap; known = ok;
+    }
     Fix f = gps::last();
     const bool aim = (f.lat != 0 || f.lon != 0) && guide::info().active;
     theme::setTarget(aim, aim ? geo::bearing(f.lat, f.lon, guide::goalAt().lat, guide::goalAt().lon) : 0);
@@ -1470,6 +1484,7 @@ void setRim(bool on, int width) { if (width) settings.rimWidth = (uint8_t)std::m
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
 void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
 bool awake() { return screenOn; }
+void refresh(uint32_t& ms, uint32_t& sendMs) { ms = refrMs; sendMs = sentUs / 1000; }
 
 void go(const std::string& p) {
   wake();
