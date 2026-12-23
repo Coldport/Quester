@@ -8,6 +8,7 @@ struct Settings {
   uint8_t brightness = 200;
   uint16_t sleepSec = 60;     // 0 = never
   bool imperial = false, night = false, contours = true, relief = true, tapWake = true, wifiOn = false;
+  uint8_t charge = 0;         // battery charging speed: 0 = 200 mA, 1 = 400 mA, 2 = 800 mA
   int16_t tzMin = 0;
   double lat = 46.5810, lon = 7.9080;  // last map centre
   uint8_t zoom = 14;

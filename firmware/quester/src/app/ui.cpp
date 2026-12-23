@@ -974,6 +974,9 @@ void showSettings() {
     redo();
   });
   sign(IC_BULB, settings.tapWake ? "Tap wakes screen" : "Only buttons wake", "", flip(&Settings::tapWake, false));
+  static const char* const speed[3] = {"Charging: normal", "Charging: fast", "Charging: fastest"};
+  static const char* const fits[3] = {"200 mA, for any battery from 400 mAh", "400 mA, needs 800 mAh or more", "800 mA, needs 1600 mAh or more"};
+  sign(IC_BATTERY_CHARGING, speed[settings.charge], fits[settings.charge], [redo] { uint8_t n = (settings.charge + 1) % 3; if (board::setCharge(n)) settings.charge = n; redo(); });
   sign(IC_WORLD, fmt("Time zone UTC%+d:%02d", settings.tzMin / 60, abs(settings.tzMin) % 60), "Tap for +30 min. The laptop app sets it too", [redo] { settings.tzMin += 30; if (settings.tzMin > 840) settings.tzMin = -720; redo(); });
   sign(IC_CPU, std::string("Quester ") + ota::version(), "Update it from the laptop app", [] {});
   sign(IC_POWER, "Power off", "", [] {

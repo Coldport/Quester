@@ -43,6 +43,7 @@ void setup() {
   Serial.begin(115200);
   settings.load();
   if (!board::begin()) Serial.println("board init failed");
+  if (!board::setCharge(settings.charge)) Serial.println("charge speed not set");
   if (uint32_t t = board::rtcRead()) { timeval v{(time_t)t, 0}; settimeofday(&v, nullptr); }
   storage::begin();
   recorder::begin();

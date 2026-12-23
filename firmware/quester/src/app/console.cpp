@@ -170,6 +170,7 @@ static void run(char* l) {
     held.clear();
     while (x > 0 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) > x * 1024 + 65536) { void* p = heap_caps_malloc(65536, MALLOC_CAP_SPIRAM); if (!p) break; held.push_back(p); }
   }
+  else if (!strcmp(c, "charge")) { uint8_t n = x > 1 ? 2 : x > 0 ? 1 : 0; if (board::setCharge(n)) { settings.charge = n; settings.save(); } else Serial.println("charge speed not set"); }
   else if (!strcmp(c, "travel")) settings.travel = (uint8_t)std::min(std::max((int)x, 0), 4);
   else if (!strcmp(c, "from") || !strcmp(c, "to")) { double p = 0, q = 0; auto& e = c[0] == 'f' ? guide::start : guide::target; e = {}; if (sscanf(a, "%lf %lf", &p, &q) == 2) e = {true, c[0] == 'f' ? "Test start" : "Test target", {p, q}}; }
   else if (!strcmp(c, "route")) guide::go((route::Mode)settings.travel);

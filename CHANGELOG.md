@@ -8,6 +8,7 @@
 - The laptop app sends a route together with a map of the strip along it.
 - Roads are now joined correctly across map tile edges, which could make Find take a detour.
 - Running short of memory no longer restarts the device.
+- Charging speed can be chosen under Settings: 200, 400 or 800 mA. The faster steps need a battery of at least 800 or 1600 mAh.
 
 Known limits
 
