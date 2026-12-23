@@ -131,6 +131,7 @@ static void ask(route::Mode m, bool here) {
   wantRoute = true; pct = 0;
   wake();
 }
+geo::LatLon goalAt() { return goal.at; }
 void go(route::Mode m) { if (!target.set) return; goal = target; rerouted = false; ask(m, false); }
 int routing() { return pct; }
 void cancel() { std::lock_guard<std::mutex> g(mx); halt = true; wantFind = wantRoute = haveReady = false; busyFind = false; pct = -1; }

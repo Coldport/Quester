@@ -2,6 +2,7 @@
 #pragma once
 #include <lvgl.h>
 LV_FONT_DECLARE(font_s) LV_FONT_DECLARE(font_m) LV_FONT_DECLARE(font_l) LV_FONT_DECLARE(font_xl)
+LV_FONT_DECLARE(fable_s) LV_FONT_DECLARE(fable_m) LV_FONT_DECLARE(fable_l)  // Fantasy: MedievalSharp, titles in Uncial Antiqua
 LV_FONT_DECLARE(icon_s) LV_FONT_DECLARE(icon_m) LV_FONT_DECLARE(icon_l)
 #define IC_MAP_2 "\xEE" "\xAB" "\xA7"
 #define IC_ROUTE "\xEE" "\xAC" "\x97"

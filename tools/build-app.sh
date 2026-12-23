@@ -16,7 +16,7 @@ VERSION=$(sed -n 's/.*QUESTER_VERSION "\(.*\)".*/\1/p' firmware/quester/src/core
 if [ ! -d library/imgui ]; then git clone -q --depth 1 -b v1.93.1 https://github.com/ocornut/imgui.git library/imgui; rm -rf library/imgui/{.git,examples,docs}; fi
 ARCH="-arch arm64 -arch x86_64"
 O=build/desktop; mkdir -p $O
-CF="-std=c++17 -O2 -mmacosx-version-min=13.0 -Ilibrary/imgui -Ilibrary/imgui/backends $(pkg-config --cflags sdl3) $ARCH"
+CF="-std=c++17 -O2 -mmacosx-version-min=13.0 -Ilibrary/imgui -Ilibrary/imgui/backends $(pkg-config --define-prefix --cflags sdl3) $ARCH"
 SRC="desktop/src/*.cpp firmware/quester/src/core/*.cpp library/imgui/imgui.cpp library/imgui/imgui_draw.cpp library/imgui/imgui_tables.cpp library/imgui/imgui_widgets.cpp library/imgui/backends/imgui_impl_sdl3.cpp library/imgui/backends/imgui_impl_sdlrenderer3.cpp"
 for f in $SRC; do
   o=$O/$(basename "$f" .cpp).o
@@ -25,7 +25,7 @@ done | xargs -P 6 -L 1 sh -c 'case $0 in library/*) W=-w;; *) W="-Wall -Wno-form
 if pgrep -qx Quester; then echo "compiled; quit the Quester app and run this again to install it"; exit 0; fi
 A=build/Quester.app/Contents; mkdir -p $A/MacOS $A/Resources
 rm -rf $A/Frameworks
-clang++ -mmacosx-version-min=13.0 $ARCH -o $A/MacOS/Quester $O/*.o $(pkg-config --static --libs sdl3) -lcurl -lz -framework IOKit -framework CoreFoundation
+clang++ -mmacosx-version-min=13.0 $ARCH -o $A/MacOS/Quester $O/*.o $(pkg-config --define-prefix --static --libs sdl3) -lcurl -lz -framework IOKit -framework CoreFoundation
 cp desktop/assets/*.ttf licenses/*.txt build/quester-firmware.bin $A/Resources/
 cat > $A/Info.plist <<P
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

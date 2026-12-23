@@ -15,6 +15,7 @@ void Settings::load() {
   theme = p.getUChar("theme", 0);
   hide = p.getUShort("hide", 0);
   rim = p.getBool("rim", true);
+  rimWidth = p.getUChar("rimw", 38); if (rimWidth < 20 || rimWidth > 56) rimWidth = 38;
   travel = p.getUChar("travel", 0);
   charge = p.getUChar("charge", 0); if (charge > 2) charge = 0;
   compassOffset = p.getShort("coff", 0); compassDown = p.getBool("cdown", false);
@@ -40,6 +41,7 @@ void Settings::save() {
   p.putUChar("theme", theme);
   p.putUShort("hide", hide);
   p.putBool("rim", rim);
+  p.putUChar("rimw", rimWidth);
   p.putUChar("travel", travel);
   p.putUChar("charge", charge);
   p.putShort("coff", compassOffset); p.putBool("cdown", compassDown);

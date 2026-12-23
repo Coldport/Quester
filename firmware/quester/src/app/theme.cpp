@@ -12,8 +12,18 @@ static const Palette kThemes[Count] = {
     {"Street racer", 0xF2F7FF, 0x9AA8C2, 0x121724, 0x25304A, 0x00B8E6, 0xFFE100, 0xE0245E, 0x0B7A55, 0x05070C},
     {"Vice coast", 0xFFF1FA, 0xDDB6E6, 0x4A2468, 0x6E3A8E, 0xFF6FB5, 0xFFC23D, 0xE8306E, 0x127F8C, 0x1E0F33},
     // Dark ink on light parchment, so "ink" (used behind text) is the light one here.
-    {"Fantasy map", 0x3A2414, 0x6E4E2E, 0xE0C890, 0xCDAF70, 0x8A5A2B, 0x9C2F1B, 0xDB8D6C, 0xB4BE82, 0xF1E2B8}};
-uint8_t mapStyle(int id) { return id == Racer ? kRacer : id == Vice ? kVice : id == Fantasy ? kFantasy : kTopo; }
+    {"Fantasy map", 0x24170C, 0x5E4630, 0xE6D8B0, 0xD3BD86, 0x3A2716, 0x9C2314, 0xDB8D6C, 0xB4BE82, 0xF3EAD0},
+    {"Blueprint", 0xF4F9FF, 0xA9C6EC, 0x164A9C, 0x2463BE, 0xCFE3FB, 0xFFD866, 0xD9542F, 0x1E8A6A, 0x0A2658},
+    {"Terminal", 0xB8FFCB, 0x5FAF78, 0x0A2415, 0x12402A, 0x2FBF68, 0x5CFF8A, 0xC2461E, 0x157A3E, 0x020805},
+    {"Arctic", 0x1E2A38, 0x56697E, 0xDCE8F1, 0xBFD3E2, 0x6F94B5, 0x1F6FB2, 0xE79A86, 0x9CD0B4, 0xF4F8FB},  // light, like Fantasy
+    {"Red planet", 0xFFF0E0, 0xE0B595, 0x5A2616, 0x7C3A22, 0xC9713E, 0xFFB25A, 0xD8402A, 0x3D7F78, 0x2A100A}};
+uint8_t mapStyle(int id) { return id == Racer ? kRacer : id == Vice ? kVice : id >= Fantasy && id < Count ? kFantasy + (id - Fantasy) : kTopo; }
+static bool light() { return settings.theme == Fantasy || settings.theme == Arctic; }
+uint32_t good() { return light() ? 0x3F7A2E : 0x8FD16A; }
+const lv_font_t* face(const lv_font_t* f) {
+  if (settings.theme != Fantasy) return f;
+  return f == &font_s ? &fable_s : f == &font_m ? &fable_m : f == &font_l ? &fable_l : f;
+}
 const Palette& palette(int id) { return kThemes[id >= 0 && id < Count ? id : 0]; }
 static const Palette& cur() { return palette(settings.theme); }
 static int pct = -1;
@@ -98,16 +108,86 @@ static void paintVice(uint16_t* px, int N) {  // striped sun over the sea
     px[y * N + x] = to565(c);
   }
 }
-static void paintFantasy(uint16_t* px, int N) {  // aged parchment with a ruled border
+static void paintFantasy(uint16_t* px, int N) {  // a page from an old traveller's book: ink ranges on parchment
   const float m = N / 2.f;
+  struct Hill { float x, h, w; };
+  static const Hill far[] = {{60, 60, 52}, {128, 84, 60}, {205, 66, 56}, {262, 78, 54}, {338, 128, 74}, {412, 70, 56}}, close[] = {{20, 46, 50}, {92, 58, 58}, {170, 44, 52}, {250, 52, 60}, {322, 42, 52}, {396, 60, 60}, {460, 40, 48}};
   for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
     float r = hypotf(x - m, y - m) / m;
     float s = sinf(x * .021f + 2 * sinf(y * .017f)) + sinf(y * .033f + 1.7f * sinf(x * .011f));
-    uint32_t c = mix(0xEBD9AE, 0xDCC48E, .5f + s * .22f);
-    c = mix(c, 0x9A6E3A, (r - .72f) * 1.9f);
-    if (((x * 7349 + y * 9151) % 997) < 5) c = mix(c, 0x9A6E3A, .3f);
-    if (fabsf(r - .955f) < .006f || fabsf(r - .93f) < .003f) c = 0x7A4A20;
+    uint32_t c = mix(0xF1E7C9, 0xE6D7AE, .5f + s * .22f);
+    c = mix(c, 0xA8824C, (r - .74f) * 1.7f);
+    float ink = 0;
+    auto range = [&](const Hill* H, int n, float base) {  // the nearest peak in front hides those behind it
+      for (int i = n - 1; i >= 0; i--) {
+        float dx = x - H[i].x, w = H[i].w, k = 1 - fabsf(dx) / w;
+        if (k <= 0 || y > base) continue;
+        float top = base - H[i].h * (k + .10f * sinf(dx * .55f + i * 2) * k * (1 - k) * 4);
+        if (y < top - 1) continue;
+        ink = y < top + 1.2f ? 1 : dx > 0 && y < top + H[i].h * .62f * k + 4 && fmodf(x * 1.f + (y - top) * .45f, 7.f) < 1.3f ? .75f : fabsf(dx + (y - top) * .12f) < .8f && y < top + 16 ? .6f : 0;
+        return true;
+      }
+      return false;
+    };
+    if (!range(close, 7, 396)) range(far, 6, 368);
+    if (y > 402 && y < 440 && (y - 402) % 11 < 1.f + (sinf(x * .16f + y) > .55f) && sinf(x * .05f + y * 1.7f) > .1f) ink = .5f;
+    if (ink > 0) c = mix(c, 0x3A2716, ink * .34f);
+    if (fabsf(r - .968f) < .005f || fabsf(r - .94f) < .0025f) c = 0x3A2716;
+    else if (r > .945f && r < .963f && fmodf(atan2f(y - m, x - m) * 40 / (float)M_PI + 80, 2.f) < .9f) c = 0x9C2314;
     px[y * N + x] = to565(c);
+  }
+}
+static void paintBlueprint(uint16_t* px, int N) {  // a drafting sheet
+  const float m = N / 2.f;
+  for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+    float dx = x - m, dy = y - m, r = hypotf(dx, dy);
+    uint32_t c = mix(0x12408A, 0x0A2658, r / m * .8f);
+    if (!((x + 7) % 20) || !((y + 7) % 20)) c = mix(c, 0x6FA3E4, ((x + 7) % 100) && ((y + 7) % 100) ? .16f : .32f);
+    if (fabsf(r - 200) < 1 || (fabsf(r - 120) < .8f && fmodf(atan2f(dy, dx) * 30, 2.f) > 0)) c = mix(c, 0xCFE3FB, .35f);
+    if ((fabsf(dx) < .8f && y % 24 < 16) || (fabsf(dy) < .8f && x % 24 < 16)) c = mix(c, 0xCFE3FB, .3f);
+    px[y * N + x] = to565(c);
+  }
+}
+static void paintTerminal(uint16_t* px, int N) {  // a radar screen
+  const float m = N / 2.f;
+  for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+    float dx = x - m, dy = y - m, r = hypotf(dx, dy), a = fmodf(atan2f(dy, dx) / (2 * (float)M_PI) + 1.62f, 1.f);
+    uint32_t c = mix(0x06190E, 0x020805, r / m);
+    c = mix(c, 0x2FBF68, a > .8f ? (a - .8f) * 1.1f : 0);
+    if (fmodf(r, 58) < 1.3f || fabsf(dx) < .8f || fabsf(dy) < .8f) c = mix(c, 0x2FBF68, .28f);
+    if (y % 4 == 0) c = mix(c, 0x000000, .45f);
+    px[y * N + x] = to565(c);
+  }
+}
+static void paintArctic(uint16_t* px, int N) {  // snowy peaks under a pale sky
+  for (int x = 0; x < N; x++) {
+    auto ridge = [&](float base, float amp, float f, float o) { float t = fmodf(x * f + o, 2.f), u = fmodf(x * f * 2.7f + o * 3, 2.f); return base - amp * (1 - fabsf(t - 1)) - amp * .28f * (1 - fabsf(u - 1)); };
+    float a = ridge(330, 120, .0082f, .35f), b = ridge(390, 80, .0121f, 1.2f), c0 = 412 + 8 * sinf(x * .02f);
+    bool sa = fmodf(x * .0082f + .35f, 2.f) > 1, sb = fmodf(x * .0121f + 1.2f, 2.f) > 1;  // the side away from the sun
+    for (int y = 0; y < N; y++) {
+      uint32_t c = mix(0xC3DAEB, 0xF3F6F8, y / 300.f);
+      if (y >= a) c = mix(sa ? 0xC2D3E2 : 0xEDF3F8, 0xDDE8F0, (y - a) / 110);
+      if (y >= b) c = mix(sb ? 0xB6CADC : 0xF6FAFC, 0xE2ECF3, (y - b) / 80);
+      if (y >= c0) c = 0xF7FAFC;
+      px[y * N + x] = to565(c);
+    }
+  }
+}
+static void paintMars(uint16_t* px, int N) {  // dunes and two small moons
+  for (int x = 0; x < N; x++) {
+    float r1 = 300 + 22 * sinf(x * .011f + 1) + 7 * sinf(x * .05f), r2 = 350 + 24 * sinf(x * .008f + 3.4f), r3 = 402 + 14 * sinf(x * .013f + .6f);
+    if (x > 300 && x < 390) r1 = std::min(r1, 262 + std::max(0.f, fabsf(x - 345.f) - 26) * 3);  // a flat-topped hill
+    for (int y = 0; y < N; y++) {
+      uint32_t c = mix(0x1C0B0A, 0x7A3A22, y * (float)y / 90000);
+      if (y < 220 && ((x * 7349 + y * 9151) % 4001) < 3) c = 0xA8806A;
+      float m1 = hypotf(x - 118, y - 96), m2 = hypotf(x - 338, y - 62);
+      if (m1 < 15) c = mix(0xC9A084, 0x5A3426, (m1 + (x - 118) * .8f) / 22);
+      if (m2 < 7) c = 0xB08A70;
+      if (y >= r1) c = mix(0x6E3220, 0x54241A, (y - r1) / 50);
+      if (y >= r2) c = mix(0x54241A, 0x3E1911, (y - r2) / 50);
+      if (y >= r3) c = 0x2A100A;
+      px[y * N + x] = to565(c);
+    }
   }
 }
 void paint(int id, uint16_t* px, int n) {
@@ -116,6 +196,10 @@ void paint(int id, uint16_t* px, int n) {
     case Racer: return paintRacer(px, n);
     case Vice: return paintVice(px, n);
     case Fantasy: return paintFantasy(px, n);
+    case Blueprint: return paintBlueprint(px, n);
+    case Terminal: return paintTerminal(px, n);
+    case Arctic: return paintArctic(px, n);
+    case Mars: return paintMars(px, n);
     default: return paintTrail(px, n);
   }
 }
@@ -137,7 +221,7 @@ static void tri(lv_layer_t* l, float ax, float ay, float bx, float by, float cx,
 static void label(lv_layer_t* l, const char* t, const lv_font_t* f, uint32_t c, int x, int y, int w, int h) {
   lv_draw_label_dsc_t d;
   lv_draw_label_dsc_init(&d);
-  d.text = t; d.text_local = 1; d.font = f; d.color = lv_color_hex(c); d.align = LV_TEXT_ALIGN_CENTER;
+  d.text = t; d.text_local = 1; d.font = face(f); d.color = lv_color_hex(c); d.align = LV_TEXT_ALIGN_CENTER;
   lv_area_t a{x, y, x + w - 1, y + h - 1};
   lv_draw_label(l, &d, &a);
 }
@@ -161,7 +245,7 @@ static void drawBattery(lv_event_t* e) {
   }
   char t[8];
   snprintf(t, sizeof t, "%d", pct);
-  uint32_t on = low ? p.alert : chg ? (settings.theme == Fantasy ? 0x4C6A20 : 0x8FD16A) : settings.theme == TrailSign ? 0x7FB069 : p.accent;
+  uint32_t on = low ? p.alert : chg ? good() : settings.theme == TrailSign ? 0x7FB069 : p.accent;
   if (settings.theme == Compass) {
     // Brass gauge: the needle sweeps from empty (left) to full (right).
     int cx = x + 19, cy = y + 21;
@@ -198,6 +282,29 @@ static void drawBattery(lv_event_t* e) {
     line(l, cx - 3, cy - 10, cx - 3, cy - 15, 2, p.text);
     line(l, cx + 3, cy - 10, cx + 3, cy - 15, 2, p.text);
     line(l, cx - 5, cy - 15, cx + 5, cy - 15, 3, p.edge);
+  } else if (settings.theme == Blueprint) {
+    // A dimensioned drawing of a cell.
+    const float x0 = x + 3, x1 = x + 33, y0 = y + 7, y1 = y + 21, f = x0 + 4 + (x1 - x0 - 8) * pct / 100;
+    line(l, x0, y0, x1, y0, 2, p.text); line(l, x0, y1, x1, y1, 2, p.text); line(l, x0, y0, x0, y1, 2, p.text); line(l, x1, y0, x1, y1, 2, p.text);
+    line(l, x1 + 3, y + 12, x1 + 3, y + 16, 3, p.text);
+    for (float q = x0 + 4; q <= f; q += 4) line(l, q, y1 - 3, q + 2, y0 + 3, 2, on);
+  } else if (settings.theme == Terminal) {
+    for (int i = 0; i < 8; i++) { float q = x + 4 + i * 4.4f; line(l, q, y + 7, q, y + 21, 3, pct > i * 100 / 8 ? on : p.lit); }
+  } else if (settings.theme == Arctic) {
+    // Snowflake whose arms melt one after another.
+    const float cx = x + 20, cy = y + 14;
+    for (int i = 0; i < 6; i++) {
+      const float q = (i * 60 - 90) * kRad, c = cosf(q), s = sinf(q);
+      const uint32_t k = pct > i * 100 / 6 ? on : p.lit;
+      line(l, cx, cy, cx + 12 * c, cy + 12 * s, 2, k);
+      for (float d : {-.7f, .7f}) line(l, cx + 7 * c, cy + 7 * s, cx + 7 * c + 4 * cosf(q + d), cy + 7 * s + 4 * sinf(q + d), 2, k);
+    }
+  } else if (settings.theme == Mars) {
+    // Planet with a ring that empties.
+    const int cx = x + 20, cy = y + 14;
+    arc(l, cx, cy, 7, 7, 0, 360, low ? p.alert : 0xC9552E);
+    arc(l, cx, cy, 13, 3, 0, 360, p.lit);
+    if (pct > 2) arc(l, cx, cy, 13, 3, 270, 270 + (int)(pct * 3.59f), on);
   } else {
     // Four pines, one for each quarter; the last one shrinks as it empties.
     for (int i = 0; i < 4; i++) {
@@ -206,7 +313,7 @@ static void drawBattery(lv_event_t* e) {
       if (f > .05f) { float k = .35f + .65f * f; tri(l, bx, by - 20 * k, bx - 5.5f * k, by, bx + 5.5f * k, by, on); }
     }
   }
-  label(l, t, &font_s, low ? p.alert : settings.saver ? (settings.theme == Fantasy ? 0x4C6A20 : 0x8FD16A) : p.text, x + 40, y + 3, 36, 24);
+  label(l, t, &font_s, low ? p.alert : settings.saver ? good() : p.text, x + 40, y + 3, 36, 24);
 }
 lv_obj_t* battery(lv_obj_t* parent) {
   lv_obj_t* o = lv_obj_create(parent);
@@ -225,28 +332,46 @@ static void drawRing(lv_event_t* e) {
   const lv_area_t clip = l->_clip_area;
   const Palette& p = cur();
   constexpr int c = 233;
-  arc(l, c, c, c, kRing, 0, 360, p.ink, 205);
-  arc(l, c, c, c - kRing + 2, 2, 0, 360, p.edge);
+  const int W = settings.rimWidth;
+  const float mid = c - W / 2.f;
+  arc(l, c, c, c, W, 0, 360, p.ink, 205);
+  arc(l, c, c, c - W + 2, 2, 0, 360, p.edge);
   auto seen = [&](float y, int m) { return y + m >= clip.y1 && y - m <= clip.y2; };
   for (int d = 0; d < 360; d += 5) {
     if (d % 90 == 0) continue;
     float s = sinf(d * kRad), k = -cosf(d * kRad);
-    if (!seen(c + k * 220, 20)) continue;
+    if (!seen(c + k * mid, W / 2 + 14)) continue;
     bool major = d % 30 == 0;
     if (major) {
       char t[5];
       snprintf(t, sizeof t, "%d", d);
-      label(l, t, &font_s, p.muted, (int)(c + s * 215) - 20, (int)(c + k * 215) - 11, 40, 22);
-    } else line(l, c + s * 230, c + k * 230, c + s * (d % 10 ? 224 : 219), c + k * (d % 10 ? 224 : 219), 2, p.edge, d % 10 ? 150 : 255);
+      label(l, t, &font_s, p.muted, (int)(c + s * (mid + 1)) - 32, (int)(c + k * (mid + 1)) - 11, 64, 23);
+    } else { const float e = 230 - W * (d % 10 ? .16f : .29f); line(l, c + s * 230, c + k * 230, c + s * e, c + k * e, 2, p.edge, d % 10 ? 150 : 255); }
   }
   static const char* pts[4] = {"N", "E", "S", "W"};
   for (int i = 0; i < 4; i++) {
     float s = sinf(i * 90 * kRad), k = -cosf(i * 90 * kRad);
-    if (seen(c + k * 214, 22)) label(l, pts[i], &font_l, i ? p.text : settings.theme == Fantasy ? p.accent : p.alert, (int)(c + s * 214) - 20, (int)(c + k * 214) - 19, 40, 38);
+    const lv_font_t* f = W >= 34 ? &font_l : W >= 26 ? &font_m : &font_s;
+    const int h = face(f)->line_height;
+    if (seen(c + k * mid, 24)) label(l, pts[i], f, i ? p.text : light() ? p.accent : p.alert, (int)(c + s * mid) - 20, (int)(c + k * mid) - h / 2, 40, h);
   }
 }
-static float reach() { return settings.rim ? 195 : 213; }  // middle of the pointer; without the ring it sits at the edge of the screen
+static float reach() { return settings.rim ? 233 - settings.rimWidth : 213; }  // middle of the pointer; without the ring it sits at the edge of the screen
+static bool aimed = false;
+static float aim = 0;
+static constexpr int kAimHalf = 9;  // the bar spans twice this many degrees
+static void drawTarget(lv_layer_t* l) {  // on the ring, or along the edge of the screen without it
+  constexpr int c = 233;
+  const int w = settings.rim ? settings.rimWidth : 12, a = (int)lroundf(aim) + 270;
+  const bool on = known && fabsf(remainderf(aim - heading, 360)) < 8;  // facing it
+  arc(l, c, c, c, w, (a - kAimHalf - 1) % 360, (a + kAimHalf + 1) % 360, 0xFFFFFF);
+  arc(l, c, c, c - 2, w - 4, (a - kAimHalf) % 360, (a + kAimHalf) % 360, on ? 0x18A558 : 0x1273E6);
+  if (w < 26) return;
+  const float r = c - w / 2.f;
+  label(l, IC_FLAG, &icon_s, 0xFFFFFF, (int)(c + sinf(aim * kRad) * r) - 14, (int)(c - cosf(aim * kRad) * r) - 12, 28, 24);
+}
 static void drawPointer(lv_event_t* e) {
+  if (aimed) drawTarget(lv_event_get_layer(e));
   if (!known) return;
   lv_layer_t* l = lv_event_get_layer(e);
   const lv_area_t clip = l->_clip_area;
@@ -270,11 +395,18 @@ static lv_obj_t* overlay(lv_obj_t* parent, lv_event_cb_t draw) {
   lv_obj_add_event_cb(o, draw, LV_EVENT_DRAW_MAIN, nullptr);
   return o;
 }
-void compassRing(lv_obj_t* parent) { overlay(parent, drawRing); }
+lv_obj_t* compassRing(lv_obj_t* parent) { return overlay(parent, drawRing); }
 static lv_obj_t* pointer = nullptr;
 void compassPointer(lv_obj_t* parent) {
   pointer = overlay(parent, drawPointer);
   lv_obj_add_event_cb(pointer, [](lv_event_t* e) { if (pointer == lv_event_get_target(e)) pointer = nullptr; }, LV_EVENT_DELETE, nullptr);
+}
+static void touchTarget() {
+  if (!pointer || !aimed) return;
+  const float r = 233 - (settings.rim ? settings.rimWidth : 12) / 2.f;
+  int x = 233 + (int)(sinf(aim * kRad) * r), y = 233 - (int)(cosf(aim * kRad) * r);
+  lv_area_t a{x - 54, y - 54, x + 54, y + 54};
+  lv_obj_invalidate_area(pointer, &a);
 }
 void setHeading(bool m, bool k, float d) {
   if (m == sure && k == known && fabsf(remainderf(d - heading, 360)) < 1) return;
@@ -284,9 +416,18 @@ void setHeading(bool m, bool k, float d) {
     lv_area_t a{x - 26, y - 26, x + 26, y + 26};
     lv_obj_invalidate_area(pointer, &a);
   };
+  auto facing = [] { return aimed && known && fabsf(remainderf(aim - heading, 360)) < 8; };
+  const bool was = facing();
   touch();
   sure = m; known = k; heading = d;
   touch();
+  if (facing() != was) touchTarget();  // its colour changes
+}
+void setTarget(bool k, float d) {
+  if (k == aimed && fabsf(remainderf(d - aim, 360)) < 1) return;
+  touchTarget();
+  aimed = k; aim = d;
+  touchTarget();
 }
 
 }  // namespace theme

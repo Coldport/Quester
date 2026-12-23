@@ -16,6 +16,7 @@ struct Settings {
   uint8_t zoom = 14;
   uint8_t theme = 0;          // theme::Id
   bool rim = true;            // compass ring around the map, in every theme
+  uint8_t rimWidth = 38;      // pixels
   uint16_t hide = 0;          // Show bits in core/render.h that are off
   uint8_t travel = 0;         // route::Mode last used
   int16_t compassOffset = 0;  // degrees added to the compass, on top of the magnetic correction

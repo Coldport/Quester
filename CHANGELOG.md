@@ -3,7 +3,12 @@
 ## 1.4.1
 
 - The compass direction is now shown by an arrow on the rim in every theme. The position dot no longer turns with the compass; while you move it still points the way you are travelling.
-- Settings has a switch for the compass rim, for all themes. With the rim off, the arrow sits at the edge of the screen and the buttons get more room.
+- While navigating, a blue bar with a flag on the rim shows the direction of the target. It turns green when the device points at it.
+- Settings has a switch for the compass rim and a slider for its thickness, for all themes. With the rim off, the arrow sits at the edge of the screen and the buttons get more room.
+- Four new themes, each with its own map drawing: Blueprint, Terminal, Arctic and Red planet.
+- The Fantasy map is drawn in pen and ink like the maps in old quest novels: hatched mountains, red lettering, inked shores and its own typefaces.
+- Themes are chosen from a list, on the device and in the laptop app.
+- Names with a long dash no longer show an empty box.
 
 ## 1.4.0
 

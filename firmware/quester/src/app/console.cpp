@@ -195,7 +195,7 @@ static void run(char* l) {
     Serial.printf("guide searching=%d routing=%d active=%d mapped=%d arrived=%d left=%.0f off=%.0f stack=%lu\n", guide::searching(), guide::routing(), i.active, i.mapped, i.arrived, i.left, i.offPath, (unsigned long)guide::spareStack());
   }
   else if (!strcmp(c, "theme")) ui::setTheme((int)x);
-  else if (!strcmp(c, "rim")) ui::setRim(x > 0);
+  else if (!strcmp(c, "rim")) ui::setRim(x > 0, (int)y);
   else if (!strcmp(c, "night")) { settings.night = x > 0; mapview::reloadStyle(); }
   else if (!strcmp(c, "plan")) {
     float r = 5; int z = 14, sd = 0; char n[30] = "Test";

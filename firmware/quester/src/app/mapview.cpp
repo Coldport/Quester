@@ -114,22 +114,22 @@ Look look(LabelKind k) {
   const LabelColors& L = labelColors(opts);
   const uint32_t ink = L.ink, blue = L.blue, green = L.green, brown = L.brown, red = L.red;
   switch (k) {
-    case LabelKind::Peak: return {&font_s, ink, IC_MOUNTAIN};
-    case LabelKind::Town: return {&font_m, ink, nullptr};
-    case LabelKind::Place: return {&font_s, L.place, nullptr};
-    case LabelKind::Water: return {&font_s, blue, nullptr};
-    case LabelKind::Hut: return {&font_s, brown, IC_HOME};
-    case LabelKind::Camp: return {&font_s, green, IC_TENT};
-    case LabelKind::Spring: return {&font_s, blue, IC_DROPLET};
-    case LabelKind::View: return {&font_s, green, IC_EYE};
-    case LabelKind::Parking: return {&font_s, blue, IC_PARKING};
-    case LabelKind::Station: return {&font_s, ink, IC_TRAIN};
-    case LabelKind::Toilet: return {&font_s, ink, IC_TOILET_PAPER};
-    case LabelKind::Picnic: return {&font_s, green, IC_TREES};
-    case LabelKind::Waterfall: return {&font_s, blue, IC_RIPPLE};
-    case LabelKind::Trail: return {&font_s, red, nullptr};
-    case LabelKind::Street: return {&font_s, L.place, nullptr};
-    default: return {&font_s, brown, nullptr};
+    case LabelKind::Peak: return {theme::face(&font_s), ink, IC_MOUNTAIN};
+    case LabelKind::Town: return {theme::face(&font_m), ink, nullptr};
+    case LabelKind::Place: return {theme::face(&font_s), L.place, nullptr};
+    case LabelKind::Water: return {theme::face(&font_s), blue, nullptr};
+    case LabelKind::Hut: return {theme::face(&font_s), brown, IC_HOME};
+    case LabelKind::Camp: return {theme::face(&font_s), green, IC_TENT};
+    case LabelKind::Spring: return {theme::face(&font_s), blue, IC_DROPLET};
+    case LabelKind::View: return {theme::face(&font_s), green, IC_EYE};
+    case LabelKind::Parking: return {theme::face(&font_s), blue, IC_PARKING};
+    case LabelKind::Station: return {theme::face(&font_s), ink, IC_TRAIN};
+    case LabelKind::Toilet: return {theme::face(&font_s), ink, IC_TOILET_PAPER};
+    case LabelKind::Picnic: return {theme::face(&font_s), green, IC_TREES};
+    case LabelKind::Waterfall: return {theme::face(&font_s), blue, IC_RIPPLE};
+    case LabelKind::Trail: return {theme::face(&font_s), red, nullptr};
+    case LabelKind::Street: return {theme::face(&font_s), L.place, nullptr};
+    default: return {theme::face(&font_s), brown, nullptr};
   }
 }
 
