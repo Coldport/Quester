@@ -170,6 +170,14 @@ Power readPower() {
   if ((s[0] & 0x08) && rd(pmu, 0xA4, &v, 1) && v <= 100) p.percent = v;
   return p;
 }
+bool setCharge(uint8_t level) {
+  static const uint8_t code[3] = {0x08, 0x0A, 0x0E};
+  uint8_t v;
+  if (!rd(pmu, 0x62, &v, 1)) return false;
+  const uint8_t want = (v & 0xE0) | code[level > 2 ? 0 : level];
+  return (v == want || wr(pmu, 0x62, want)) && rd(pmu, 0x62, &v, 1) && v == want;
+}
+bool powerReg(uint8_t reg, uint8_t& v) { return rd(pmu, reg, &v, 1); }
 void powerOff() { uint8_t v; if (rd(pmu, 0x10, &v, 1)) wr(pmu, 0x10, v | 1); }
 bool powerKey() { uint8_t v; return rd(expander, 0x00, &v, 1) && (v & 0x10); }
 bool bootKey() { return digitalRead(0) == LOW; }

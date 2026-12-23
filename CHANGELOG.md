@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Power saving: swipe down from the top and hold in the middle, or use Settings. Wi-Fi goes off, the screen is dimmer and turns off after 15 seconds, the map is dark and the processor runs slower. GPS and recording carry on.
+- Charging speed can be chosen under Settings: 200, 400 or 800 mA. The faster steps need a battery of at least 800 or 1600 mAh.
+
 ## 1.2.0
 
 - Start to target: routes for walking, hiking, biking, driving and public transport, with turn by turn directions, on the laptop and on the device. The device works them out offline.

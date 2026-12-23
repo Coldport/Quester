@@ -26,6 +26,8 @@ bool readTouch(Touch& t);
 
 struct Power { int percent = -1; bool charging = false, usb = false; };
 Power readPower();
+bool setCharge(uint8_t level);  // 200, 400 or 800 mA into the battery (level 0 to 2); true when the chip took it
+bool powerReg(uint8_t reg, uint8_t& v);  // read one register of the power chip (AXP2101)
 void powerOff();
 bool powerKey();  // true while held
 bool bootKey();

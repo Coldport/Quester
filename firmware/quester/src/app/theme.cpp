@@ -206,7 +206,7 @@ static void drawBattery(lv_event_t* e) {
       if (f > .05f) { float k = .35f + .65f * f; tri(l, bx, by - 20 * k, bx - 5.5f * k, by, bx + 5.5f * k, by, on); }
     }
   }
-  label(l, t, &font_s, low ? p.alert : p.text, x + 40, y + 3, 36, 24);
+  label(l, t, &font_s, low ? p.alert : settings.saver ? (settings.theme == Fantasy ? 0x4C6A20 : 0x8FD16A) : p.text, x + 40, y + 3, 36, 24);
 }
 lv_obj_t* battery(lv_obj_t* parent) {
   lv_obj_t* o = lv_obj_create(parent);
