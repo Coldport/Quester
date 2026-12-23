@@ -4,6 +4,7 @@
 #include <cstdio>
 #include "../assets/assets.h"
 #include "../core/render.h"
+#include "mapview.h"
 #include "settings.h"
 namespace theme {
 static const Palette kThemes[Count] = {
@@ -337,8 +338,10 @@ static void drawRing(lv_event_t* e) {
   constexpr int c = 233;
   const int W = settings.rimWidth;
   const float mid = c - W / 2.f;
-  arc(l, c, c, c, W, 0, 360, p.ink, 205);
-  arc(l, c, c, c - W + 2, 2, 0, 360, p.edge);
+  if (!lv_event_get_user_data(e) || !mapview::turn()) {  // a turned map already has the plain rim in its picture
+    arc(l, c, c, c, W, 0, 360, p.ink, 205);
+    arc(l, c, c, c - W + 2, 2, 0, 360, p.edge);
+  }
   auto seen = [&](float y, int m) { return y + m >= clip.y1 && y - m <= clip.y2; };
   for (int d = 0; d < 360; d += 5) {
     if (d % 90 == 0) continue;
@@ -390,15 +393,15 @@ static void drawPointer(lv_event_t* e) {
   pt(m + 12, 0, x[0], y[0]); pt(m - 14, -12, x[1], y[1]); pt(m - 14, 12, x[2], y[2]);
   tri(l, x[0], y[0], x[1], y[1], x[2], y[2], p.accent, o);
 }
-static lv_obj_t* overlay(lv_obj_t* parent, lv_event_cb_t draw) {
+static lv_obj_t* overlay(lv_obj_t* parent, lv_event_cb_t draw, void* onMap = nullptr) {
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_set_size(o, 466, 466);
   lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-  lv_obj_add_event_cb(o, draw, LV_EVENT_DRAW_MAIN, nullptr);
+  lv_obj_add_event_cb(o, draw, LV_EVENT_DRAW_MAIN, onMap);
   return o;
 }
-lv_obj_t* compassRing(lv_obj_t* parent) { return overlay(parent, drawRing); }
+lv_obj_t* compassRing(lv_obj_t* parent, bool onMap) { return overlay(parent, drawRing, onMap ? (void*)1 : nullptr); }
 static lv_obj_t* pointer = nullptr;
 void compassPointer(lv_obj_t* parent) {
   pointer = overlay(parent, drawPointer);
@@ -425,11 +428,12 @@ static void touchRim() {  // all of the ring in small pieces, which leaves the m
     lv_obj_invalidate_area(pointer, &a);
   }
 }
-void setHeading(bool m, bool k, float d) {
-  if (m == sure && k == known && (!k || fabsf(remainderf(d - heading, 360)) < 1.5f)) return;
+bool setHeading(bool m, bool k, float d) {
+  if (m == sure && k == known && (!k || fabsf(remainderf(d - heading, 360)) < 1.5f)) return false;
   touchRim();
   sure = m; known = k; heading = d;
   if (!settings.rim) touchRim();
+  return true;
 }
 void setTarget(bool k, float d) {
   if (k == aimed && fabsf(remainderf(d - aim, 360)) < 1) return;

@@ -3,6 +3,7 @@
 ## 1.4.1
 
 - The rim is a real compass in every theme: its arrow and N always point to true north, and the top of the screen is where the device points. The position dot no longer turns with the compass; while you move it still points the way you are travelling.
+- The map turns with you: the way the device points is up, and names stay upright. Settings has a switch to keep north up instead.
 - While navigating, a blue bar with a flag on the rim shows the real direction of the target. It turns green when the device points at it.
 - Settings has a switch for the compass rim and a slider for its thickness, for all themes. With the rim off, the arrow sits at the edge of the screen and the buttons get more room.
 - Four new themes, each with its own map drawing: Blueprint, Terminal, Arctic and Red planet.

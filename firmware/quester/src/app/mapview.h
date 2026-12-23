@@ -22,7 +22,9 @@ void clearRoute();
 void showPath(const std::vector<geo::LatLon>& p, bool straight, bool fit);  // the way to a chosen place; straight draws it broken
 void clearPath();
 std::string route();
+void setTurn(float degrees);        // the bearing that is up; 0 keeps north up
+float turn();
 float metersPerPx();
-struct Perf { uint32_t tiles, lastMs, avgMs; };
+struct Perf { uint32_t tiles, lastMs, avgMs, turnMs, turns; };
 Perf perf();
 }

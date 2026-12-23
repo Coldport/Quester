@@ -180,6 +180,7 @@ static void run(char* l) {
     Serial.println();
   } else if (!strcmp(c, "compass")) {
     if (*a) compass::simulate((float)x);
+    if (y > 0) { Serial.println("OK"); return; }
     auto s = compass::state();
     for (int i : {0x00, 0x01, 0x02, 0x03, 0x36, 0x38, 0x39, 0x3A, 0x3B, 0x3D, 0x3E, 0x3F, 0x41, 0x42}) Serial.printf("%02X=%02X ", i, compass::reg(i) & 255);
     Serial.printf("\ncompass status=%d error=%d crystal=%d present=%d valid=%d magnetic=%.1f sys=%d gyro=%d acc=%d mag=%d\n", s.status, s.error, s.crystal, s.present, s.valid, s.magnetic, s.sys, s.gyro, s.acc, s.mag);
@@ -196,6 +197,7 @@ static void run(char* l) {
   }
   else if (!strcmp(c, "theme")) ui::setTheme((int)x);
   else if (!strcmp(c, "rim")) ui::setRim(x > 0, (int)y);
+  else if (!strcmp(c, "turn")) { if (*a) settings.turnMap = x > 0; Serial.printf("turn on=%d up=%.0f compose=%lums turns=%lu\n", settings.turnMap, mapview::turn(), (unsigned long)mapview::perf().turnMs, (unsigned long)mapview::perf().turns); }
   else if (!strcmp(c, "night")) { settings.night = x > 0; mapview::reloadStyle(); }
   else if (!strcmp(c, "plan")) {
     float r = 5; int z = 14, sd = 0; char n[30] = "Test";

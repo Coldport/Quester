@@ -227,7 +227,7 @@ void buildMap() {
   lv_obj_remove_flag(mapScr, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(mapScr, lv_color_black(), 0);
   mapview::create(mapScr);
-  if (ring) theme::compassRing(mapScr);
+  if (ring) theme::compassRing(mapScr, true);
   hudPill = box(mapScr);
   lv_obj_set_size(hudPill, ring ? 200 : 232, 40);
   lv_obj_align(hudPill, LV_ALIGN_TOP_MID, 0, ring ? 56 + wide + bend : 14);
@@ -1117,6 +1117,7 @@ void showSettings() {
     else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) { if (sample) { lv_obj_delete(sample); sample = nullptr; } settings.save(); rebuildMap(); }
     else if (c == LV_EVENT_DELETE) sample = nullptr;
   }, LV_EVENT_ALL, nullptr);
+  sign(IC_NAVIGATION, settings.turnMap ? "Map turns with you" : "North stays up", "Turning needs the compass", flip(&Settings::turnMap, false));
   if (theme::mapStyle(settings.theme) == 0) sign(settings.night ? IC_MOON : IC_SUN, settings.night ? "Night map" : "Day map", "Night saves battery", flip(&Settings::night, true));
   sign(IC_RULER_2, settings.imperial ? "Miles and feet" : "Kilometres and metres", "", flip(&Settings::imperial, true));
   sign(IC_STACK_2, settings.contours ? "Contour lines on" : "Contour lines off", "", flip(&Settings::contours, true));
@@ -1407,7 +1408,15 @@ void loop() {
     lastTurn = now;
     auto s = compass::state();
     float d = s.valid ? trueHeading(s) : 0;
-    theme::setHeading(s.mag >= 2, s.valid && s.mag >= 1, d);
+    // The rim and the map always turn together. A short gap in the readings, as after waking, does not swing them back to north.
+    static int gap = 0;
+    static bool turns = settings.turnMap, known = false;
+    const bool ok = s.valid && s.mag >= 1;
+    gap = ok ? 0 : gap + 1;
+    if (ok || !s.present || gap > 30) {
+      if (theme::setHeading(s.mag >= 2, ok, d) || turns != settings.turnMap || known != ok) mapview::setTurn(ok && settings.turnMap ? d : 0);
+      turns = settings.turnMap; known = ok;
+    }
     Fix f = gps::last();
     const bool aim = (f.lat != 0 || f.lon != 0) && guide::info().active;
     theme::setTarget(aim, aim ? geo::bearing(f.lat, f.lon, guide::goalAt().lat, guide::goalAt().lon) : 0);
