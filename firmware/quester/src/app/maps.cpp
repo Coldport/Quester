@@ -6,6 +6,7 @@
 
 MapStore maps;
 std::string demPath(const std::string& p) { return p.substr(0, p.rfind('.')) + ".qdem"; }
+std::string linesPath(const std::string& p) { return p.substr(0, p.rfind('.')) + ".qtr"; }
 
 void MapStore::rescan() {
   auto files = storage::list("maps", ".pmtiles");
@@ -18,7 +19,8 @@ void MapStore::rescan() {
     m->src.f = fopen(f.path.c_str(), "rb");
     if (!m->src.f || !m->rd.open(&m->src) || m->rd.header.tileType != 1) { log_w("skipping %s", f.path.c_str()); continue; }
     auto& h = m->rd.header;
-    m->info = {f.path, f.name, f.where, f.size, h.minLon, h.minLat, h.maxLon, h.maxLat, h.maxZoom, false};
+    m->info = {f.path, f.name, f.where, f.size, h.minLon, h.minLat, h.maxLon, h.maxLat, h.maxZoom, false, false};
+    if (FILE* l = fopen(linesPath(f.path).c_str(), "rb")) { m->info.lines = true; fseek(l, 0, SEEK_END); m->info.size += ftell(l); fclose(l); }
     m->dem.f = fopen(demPath(f.path).c_str(), "rb");
     uint8_t b[8];
     uint32_t n = 0;
@@ -52,6 +54,7 @@ bool MapStore::remove(const std::string& path) {
     for (auto& s : dem_) s.x = ~0u;
   }
   storage::remove(demPath(path));
+  storage::remove(linesPath(path));
   return storage::remove(path);
 }
 
@@ -95,4 +98,15 @@ float MapStore::elevation(double lat, double lon) {
   auto w = geo::toWorld(lat, lon);
   double s = (double)(1 << dem::kZoom) * dem::kSize;
   return dem::sample(*this, w.x * s, w.y * s);
+}
+
+bool MapStore::lines(geo::LatLon a, geo::LatLon b, transit::Data& out) {
+  std::vector<std::string> paths;
+  for (int both = 1; both >= 0; both--)
+    for (auto& m : list()) {
+      auto in = [&](geo::LatLon p) { return p.lat >= m.minLat && p.lat <= m.maxLat && p.lon >= m.minLon && p.lon <= m.maxLon; };
+      if (m.lines && in(a) && in(b) == (both == 1)) paths.push_back(linesPath(m.path));
+    }
+  for (auto& p : paths) if (FILE* f = fopen(p.c_str(), "rb")) { const bool ok = out.load(f, 1100000); fclose(f); if (ok) return true; }
+  return false;
 }

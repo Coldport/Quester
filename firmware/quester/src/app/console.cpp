@@ -150,10 +150,15 @@ static void run(char* l) {
     Serial.printf("speed ok=%d write=%lu KB/s read=%lu KB/s\n", ok, 1024000ul / std::max<uint32_t>(w, 1), 1024000ul / std::max<uint32_t>(millis() - t, 1));
     unlink(p.c_str());
   }
-  else if (!strcmp(c, "goto")) { auto v = guide::results(); if (x < 0) guide::stop(); else if ((size_t)x < v.size()) guide::go(v[(size_t)x]); }
+  else if (!strcmp(c, "goto")) { auto v = guide::results(); if (x < 0) guide::stop(); else if ((size_t)x < v.size()) { auto& p = v[(size_t)x]; guide::target = {true, p.name, {p.lat, p.lon}}; guide::go((route::Mode)settings.travel); } }
+  else if (!strcmp(c, "travel")) settings.travel = (uint8_t)std::min(std::max((int)x, 0), 4);
+  else if (!strcmp(c, "from") || !strcmp(c, "to")) { double p = 0, q = 0; auto& e = c[0] == 'f' ? guide::start : guide::target; e = {}; if (sscanf(a, "%lf %lf", &p, &q) == 2) e = {true, c[0] == 'f' ? "Test start" : "Test target", {p, q}}; }
+  else if (!strcmp(c, "route")) guide::go((route::Mode)settings.travel);
   else if (!strcmp(c, "guide")) {
     auto v = guide::results(); auto i = guide::info();
     for (size_t k = 0; k < v.size(); k++) Serial.printf("place %u %.0fm %s %s [%s] %.6f %.6f\n", (unsigned)k, v[k].dist, nearby::direction(v[k].bearing), v[k].name.c_str(), v[k].what.c_str(), v[k].lat, v[k].lon);
+    for (size_t k = 0; k < guide::steps().size() && k < 40; k++) Serial.printf("step %s%u %.0f %s\n", k == guide::nextStep() ? "*" : "", (unsigned)k, guide::steps()[k].at, guide::steps()[k].text.c_str());
+    Serial.printf("way %s %.0fs up=%.0f next=%.0fm %s | %s\n", route::key(i.mode), i.seconds, i.up, i.stepIn, i.step.c_str(), i.note.c_str());
     Serial.printf("guide searching=%d routing=%d active=%d mapped=%d arrived=%d left=%.0f off=%.0f stack=%lu\n", guide::searching(), guide::routing(), i.active, i.mapped, i.arrived, i.left, i.offPath, (unsigned long)guide::spareStack());
   }
   else if (!strcmp(c, "theme")) ui::setTheme((int)x);

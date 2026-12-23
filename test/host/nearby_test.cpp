@@ -140,6 +140,18 @@ int main() {
   world[0].add("roads", 2, {{500, 2000}, {3500, 2000}}, {{"kind", "highway"}, {"kind_detail", "motorway"}});
   world[0].add("roads", 2, {{500, 2000}, {500, 2300}}, {road}); world[0].add("roads", 2, {{3500, 2000}, {3500, 2300}}, {road});
   CHECK(!go(at(500, 2250), at(3500, 2250)).found); CHECK(!go(at(500, 2250), at(3500, 2250), route::Bike).found); CHECK(go(at(500, 2250), at(3500, 2250), route::Drive).found);
+  // A plaza whose paths do not touch the street beside it.
+  world.clear();
+  world[0].add("roads", 2, {{500, 2000}, {3500, 2000}}, {road});
+  for (int k = 0; k < 12; k++) world[0].add("roads", 2, {{2900 + k * 10, 2100}, {2900 + k * 10, 2300}}, {path});
+  world[0].add("roads", 2, {{2900, 2200}, {3010, 2200}}, {path});
+  auto plaza = go(at(600, 2000), at(2955, 2250));
+  CHECK(plaza.found); CHECK(plaza.meters < 3200 * unit);
+  // The halves of a road meet a little apart on the edge between two tiles.
+  world.clear();
+  world[0].add("roads", 2, {{1000, 2000}, {4096, 2000}}, {road});
+  world[1].add("roads", 2, {{0, 2009}, {3000, 2009}}, {road});
+  CHECK(go(at(1100, 2000), at(2900, 2009, 1), route::Drive).found);
   // Over the hill or around it.
   world.clear();
   world[0].add("roads", 2, {{500, 2000}, {2000, 2000}}, {path}); world[0].add("roads", 2, {{2000, 2000}, {3500, 2000}}, {path});

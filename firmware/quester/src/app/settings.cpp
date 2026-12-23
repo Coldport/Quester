@@ -14,6 +14,7 @@ void Settings::load() {
   zoom = p.getUChar("zoom", zoom);
   theme = p.getUChar("theme", 0);
   hide = p.getUShort("hide", 0);
+  travel = p.getUChar("travel", 0);
   pin = p.getUInt("pin", 0);
   networks.clear();
   for (int i = 0; i < 6; i++) {
@@ -34,6 +35,7 @@ void Settings::save() {
   p.putUChar("zoom", zoom);
   p.putUChar("theme", theme);
   p.putUShort("hide", hide);
+  p.putUChar("travel", travel);
   p.putUInt("pin", pin);
   for (int i = 0; i < 6; i++) {
     bool have = i < (int)networks.size();

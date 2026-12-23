@@ -33,7 +33,7 @@ Way judge(Mode m, std::string_view k, std::string_view d, std::string_view acces
   // 0 motorway, 1 trunk, 2 primary, 3 secondary, 4 tertiary, 5 small, 6 service
   const int c = d == "motorway" ? 0 : d == "trunk" ? 1 : d == "primary" ? 2 : d == "secondary" ? 3 : d == "tertiary" ? 4 : d == "service" ? 6 : k == "highway" ? 0 : k == "major_road" ? 3 : 5;
   if (k == "path") {
-    if (d == "sidewalk" || d == "crossing") return w;  // these repeat the street beside them
+    if (d == "sidewalk") return w;  // repeats the street beside it
     w.kind = d == "steps" ? Stairs : d == "cycleway" ? Cycleway : Trail;
     if (m == Drive) return w;
     if (m == Bike) {
@@ -87,13 +87,15 @@ struct Graph {
 
   float meters(Pos a, Pos b) const { return (float)(std::hypot((double)a.x - b.x, (double)a.y - b.y) * unit); }
   static uint32_t cell(int32_t x, int32_t y) { uint32_t h = (uint32_t)(x >> 4) * 73856093u ^ (uint32_t)(y >> 4) * 19349663u; return (h ^ h >> 15) & 4095; }
-  uint32_t node(Pos p, int reach) {
+  // The two halves of a way can meet up to a few metres apart on a tile edge, so there the reach is wider.
+  uint32_t node(Pos p, int reach, bool border) {
     uint32_t best = kNone;
-    double bd = reach * (double)reach + 0.5;
+    double bd = 1e9;
+    const double r0 = reach * (double)reach + 0.5, r1 = std::max(r0, 16.0 * 16 + 0.5);
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
       for (uint32_t n = cells[cell(p.x + i * 16, p.y + j * 16)]; n != kNone; n = nodes[n].sameCell) {
         double dx = nodes[n].p.x - p.x, dy = nodes[n].p.y - p.y, d = dx * dx + dy * dy;
-        if (d < bd) { bd = d; best = n; }
+        if (d < bd && d <= (border && nodes[n].border ? r1 : r0)) { bd = d; best = n; }
       }
     }
     if (best != kNone) return best;
@@ -115,7 +117,7 @@ struct Graph {
     return r;
   }
   void connect(uint32_t a, uint32_t b, const Pos* mid, uint32_t n, const Rate& r) {
-    n = std::min(n, 65535u);
+    n = std::min<uint32_t>(n, 65535);
     float len = 0;
     Pos q = nodes[a].p;
     for (uint32_t i = 0; i < n; i++) { len += meters(q, mid[i]); q = mid[i]; }
@@ -179,8 +181,8 @@ struct Graph {
       const Way w = judge(mode, s(kk), s(dk), s(ak));
       if (w.speed == 0) return;
       if (bigOnly && (w.kind == Street || w.kind == Trail || w.kind == Stairs) && s(dk) != "tertiary" && s(dk) != "unclassified") return;
-      auto called = s(nk);
-      if (called.empty()) called = s(rk);
+      auto called = s(w.kind == Motorway ? rk : nk);
+      if (called.empty()) called = s(w.kind == Motorway ? nk : rk);
       if (called.empty()) called = s(sk);
       uint32_t nm = 0;
       if (!called.empty()) {
@@ -240,8 +242,9 @@ struct Graph {
     std::vector<Cut> cuts;
     auto global = [&](float x, float y) { return Pos{(int32_t)std::lround(ox + x * scale), (int32_t)std::lround(oy + y * scale)}; };
     auto place = [&](float x, float y) {
-      uint32_t n = node(global(x, y), reach);
-      if (x <= 0.01f || y <= 0.01f || x >= E - 0.01f || y >= E - 0.01f) nodes[n].border = true;
+      const bool border = x <= 0.01f || y <= 0.01f || x >= E - 0.01f || y >= E - 0.01f;
+      uint32_t n = node(global(x, y), reach, border);
+      if (border) nodes[n].border = true;
       return n;
     };
     auto cut = [&](const Seg& s, float t, uint32_t n) { cuts.push_back({s.line, s.index + std::min(std::max(t, 0.f), 1.f), n}); };
@@ -293,16 +296,18 @@ struct Graph {
     }
   }
   // Joins a position to the closest ways around it. Several, because the closest may be a path that leads nowhere.
-  uint32_t attach(Pos p) {
+  // With island set, only ways outside that patch count, and me is the node to join.
+  uint32_t attach(Pos p, const std::vector<char>* island = nullptr, uint32_t me = kNone) {
+    bool joined = false;
     const int tx = p.x >> 12, ty = p.y >> 12, fx = p.x & 4095, fy = p.y & 4095;
-    uint32_t me = kNone;
-    for (int r = 0; r <= 2 && me == kNone; r++) {
+    for (int r = 0; r <= (island ? 0 : 2) && !joined; r++) {
       for (int j = -r; j <= r; j++) for (int i = -r; i <= r; i++) load(tx + i, ty + j);
       if (!r) { const int sx = fx < 800 ? -1 : fx > 3296 ? 1 : 0, sy = fy < 800 ? -1 : fy > 3296 ? 1 : 0; load(tx + sx, ty); load(tx, ty + sy); load(tx + sx, ty + sy); }
       struct Hit { float d; uint32_t edge, leg; Pos at; };
       std::vector<Hit> hits;
       for (uint32_t e = 0; e < edges.size(); e += 2) {
         if ((edges[e].cost >= kInf && edges[e + 1].cost >= kInf) || edges[e].kind == Motorway || edges[e].kind == Ramp || edges[e].kind == Cross) continue;
+        if (island) { auto in = [&](uint32_t n) { return n < island->size() && (*island)[n]; }; if (in(edges[e].to) || in(edges[e + 1].to)) continue; }
         Hit h{kInf, e, 0, {}};
         Pos a = nodes[edges[e + 1].to].p;
         for (uint32_t k = 0; k <= edges[e].count; k++) {
@@ -313,12 +318,12 @@ struct Graph {
           if (d < h.d) { h.d = d; h.leg = k; h.at = q; }
           a = b;
         }
-        if (h.d < 1500) hits.push_back(h);
+        if (h.d < (island ? 120 : 1500)) hits.push_back(h);  // never a leap from a bridge to the road below
       }
       if (hits.empty()) continue;
       std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.d < b.d; });
-      nodes.push_back({p});  // not in the lookup table: nothing else may join here by accident
-      me = (uint32_t)nodes.size() - 1;
+      if (me == kNone) { nodes.push_back({p}); me = (uint32_t)nodes.size() - 1; }  // not in the lookup table: nothing else may join here by accident
+      joined = true;
       const float limit = hits[0].d + 60;
       for (size_t i = 0; i < hits.size() && i < 8 && hits[i].d <= limit; i++) {
         const uint32_t e = hits[i].edge, a = edges[e + 1].to, b = edges[e].to;
@@ -335,10 +340,26 @@ struct Graph {
         connect(me, n, nullptr, 0, walk);
       }
     }
-    return me;
+    return joined ? me : kNone;
+  }
+  // A square or courtyard may be mapped without its link to the streets. If all that hangs on n is such a small patch, link it to the ways around it.
+  void leaveIsland(uint32_t n) {
+    for (int go = 0; go < 3; go++) {
+      std::vector<char> seen(nodes.size(), 0);
+      std::vector<uint32_t> todo{n};
+      seen[n] = 1;
+      for (size_t i = 0; i < todo.size(); i++) {
+        if (todo.size() > 400) return;
+        const uint32_t k = todo[i];
+        if (nodes[k].border) { const Pos p = nodes[k].p; for (int b = -1; b <= 1; b += 2) for (int a = -1; a <= 1; a += 2) load((p.x + a * 8) >> 12, (p.y + b * 8) >> 12); seen.resize(nodes.size(), 0); }
+        for (uint32_t e = nodes[k].first; e != kNone; e = edges[e].next) if (!seen[edges[e].to] && (edges[e].cost < kInf || edges[e ^ 1].cost < kInf)) { seen[edges[e].to] = 1; todo.push_back(edges[e].to); }
+      }
+      if (attach(nodes[n].p, &seen, n) == kNone) return;
+    }
   }
 };
-Pos toPos(geo::LatLon l) { auto w = geo::toWorld(l.lat, l.lon); return {(int32_t)(w.x * kWorld), (int32_t)(w.y * kWorld)}; }
+Pos toPos
+(geo::LatLon l) { auto w = geo::toWorld(l.lat, l.lon); return {(int32_t)(w.x * kWorld), (int32_t)(w.y * kWorld)}; }
 
 const char* kindName(uint8_t k) { return k == Trail ? "the path" : k == Cycleway ? "the cycle path" : k == Stairs ? "the steps" : k == Ramp ? "the ramp" : k == Motorway ? "the highway" : "the road"; }
 Turn turnFor(float deg) {
@@ -367,6 +388,9 @@ std::vector<Step> describe(const std::vector<Leg>& legs, Mode m, double unit) {
   float at = 0;
   const char* on = "";   // the way we are on
   uint8_t onKind = Cross;
+  float before = 0;      // heading ahead of the last instruction
+  const float tight = m == Drive ? 30 : 12;
+  std::string told;      // the way last named
   const float reach = (float)((m == Drive ? 30 : 15) / unit);
   static const char* const winds[] = {"north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"};
   for (size_t i = 0; i < legs.size(); i++) {
@@ -377,10 +401,11 @@ std::vector<Step> describe(const std::vector<Leg>& legs, Mode m, double unit) {
     if (out.empty()) {
       const float h = lean(l.pts, false, reach);
       out.push_back({at, Go, std::string("Head ") + winds[(int)std::lround((h + 360) / 45) & 7] + " on " + way});
+      told = way;
     } else {
-      float d = lean(l.pts, false, reach) - lean(legs[i - 1].pts, true, reach);
-      while (d > 180) d -= 360;
-      while (d <= -180) d += 360;
+      const float came = lean(legs[i - 1].pts, true, reach), goes = lean(l.pts, false, reach);
+      auto wrap = [](float v) { while (v > 180) v -= 360; while (v <= -180) v += 360; return v; };
+      const float d = wrap(goes - came);
       const Turn t = turnFor(d);
       // Short unnamed links, as between a street and the next one, are not worth a line of their own.
       float run = l.len;
@@ -388,8 +413,18 @@ std::vector<Step> describe(const std::vector<Leg>& legs, Mode m, double unit) {
       const bool link = !l.name[0] && run < 25 && i + 1 < legs.size() && l.kind != Stairs;
       const bool real = t != Straight && (l.choice || t == Back) && (!same || std::fabs(d) > 50);
       if (link) { at += l.len; continue; }
-      if (real) out.push_back({at, t, same ? std::string(turnText(t)) + " to stay on " + way : std::string(turnText(t)) + (l.kind == Ramp && !l.name[0] ? " onto the ramp" : " onto " + way)});
-      else if (!same && (l.name[0] || l.kind == Stairs)) out.push_back({at, Straight, "Continue on " + way});
+      const bool rename = !real && !same && (l.name[0] || l.kind == Stairs) && l.kind != Motorway && (run > (m == Drive ? 400 : 60) || l.kind == Stairs);
+      if (real || rename) {
+        // Two in quick succession, as on a roundabout or a staggered crossing, read better as one.
+        const bool join = out.size() > 1 && at - out.back().at < tight;
+        const float whole = join ? wrap(goes - before) : d;
+        const Turn u = join ? turnFor(whole) : t;
+        Step s{join ? out.back().at : at, u, ""};
+        const bool stay = told == way;
+        s.text = u == Straight ? "Continue on " + way : stay ? std::string(turnText(u)) + " to stay on " + way : std::string(turnText(u)) + " onto " + way;
+        if (join) out.pop_back(); else before = came;
+        if (!(u == Straight && stay)) { out.push_back(s); told = way; }
+      }
     }
     on = l.name; onKind = l.kind;
     at += l.len;
@@ -407,6 +442,8 @@ Result attempt(const Tools& tools, Mode mode, geo::LatLon from, geo::LatLon to, 
   Graph g{tools, mode, res.meters > (mode == Drive ? 6000 : 15000) && mode >= Bike, allRoads, {toPos(from), toPos(to)}, geo::kEquator * std::cos((from.lat + to.lat) / 2 * geo::kPi / 180) / kWorld};
   const uint32_t a = g.attach(toPos(from)), b = a == kNone ? kNone : g.attach(toPos(to));
   if (b == kNone) { res.stopped = g.full; return res; }
+  g.leaveIsland(b);
+  g.leaveIsland(a);
   const Pos goal = g.nodes[b].p;
   const float whole = std::max(1.f, g.meters(g.nodes[a].p, goal)), quick = 1 / topSpeed(mode), climb = climbCost(mode);
   struct State { float cost = kInf; uint32_t via = kNone; bool done = false; };
