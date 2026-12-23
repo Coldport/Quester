@@ -190,6 +190,19 @@ static void run(char* l) {
   } else if (!strcmp(c, "start")) Serial.println(download::start() ? "started" : "not ready");
   else if (!strcmp(c, "clear")) { download::reset(); mapview::reloadStyle(); }
   else if (!strcmp(c, "scan")) net::scan();
+  else if (!strcmp(c, "power")) {  // why the battery does or does not charge; only reads
+    auto r = [](uint8_t reg) { uint8_t v = 0; return board::powerReg(reg, v) ? (int)v : -1; };
+    int s1 = r(0x00), s2 = r(0x01), en = r(0x18), ts = r(0x50);
+    if (s1 < 0 || s2 < 0) Serial.println("power chip does not answer");
+    else {
+      static const char* st[8] = {"trickle", "pre-charge", "constant current", "constant voltage", "done", "not charging", "?", "?"};
+      auto adc = [&](uint8_t hi, int mask) { int h = r(hi), l = r(hi + 1); return h < 0 || l < 0 ? -1 : (h & mask) << 8 | l; };
+      Serial.printf("usb=%d battery=%d charger=%s enabled=%d detect=%d inputlow=%d hot=%d\n", s1 >> 5 & 1, s1 >> 3 & 1, st[s2 & 7], en >> 1 & 1, r(0x68) & 1, s2 >> 3 & 1, s1 >> 1 & 1);
+      Serial.printf("vbat=%dmV vbus=%dmV vsys=%dmV ts=%.1fmV tsblocks=%d percent=%d\n", adc(0x34, 0x3F), adc(0x38, 0x3F), adc(0x3A, 0x3F), adc(0x36, 0x3F) * 0.5f, !(ts & 0x10), r(0xA4));
+      for (int i : {0x00, 0x01, 0x16, 0x18, 0x20, 0x21, 0x30, 0x48, 0x49, 0x4A, 0x50, 0x54, 0x55, 0x61, 0x62, 0x63, 0x64, 0x67, 0x68}) Serial.printf("%02X=%02X ", i, r(i) & 255);
+      Serial.println();
+    }
+  }
   else if (!strcmp(c, "stat")) {
     auto f = gps::last(); auto h = gps::health(); auto p = download::progress(); auto m = mapview::perf(); auto w = board::readPower();
     { auto h = gps::health(); Serial.printf("gpsbus len=%lu wakes=%lu/%lu resets=%lu wait=%lu fail ask=%lu len=%lu req=%lu read=%lu\n", (unsigned long)h.lastLen, (unsigned long)h.wakesOk, (unsigned long)h.wakes, (unsigned long)h.resets, (unsigned long)h.maxWait, (unsigned long)h.stage[0], (unsigned long)h.stage[1], (unsigned long)h.stage[2], (unsigned long)h.stage[3]); }

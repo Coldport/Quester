@@ -26,6 +26,7 @@ bool readTouch(Touch& t);
 
 struct Power { int percent = -1; bool charging = false, usb = false; };
 Power readPower();
+bool powerReg(uint8_t reg, uint8_t& v);  // read one register of the power chip (AXP2101)
 void powerOff();
 bool powerKey();  // true while held
 bool bootKey();

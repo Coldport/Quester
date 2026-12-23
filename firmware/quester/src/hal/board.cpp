@@ -170,6 +170,7 @@ Power readPower() {
   if ((s[0] & 0x08) && rd(pmu, 0xA4, &v, 1) && v <= 100) p.percent = v;
   return p;
 }
+bool powerReg(uint8_t reg, uint8_t& v) { return rd(pmu, reg, &v, 1); }
 void powerOff() { uint8_t v; if (rd(pmu, 0x10, &v, 1)) wr(pmu, 0x10, v | 1); }
 bool powerKey() { uint8_t v; return rd(expander, 0x00, &v, 1) && (v & 0x10); }
 bool bootKey() { return digitalRead(0) == LOW; }
