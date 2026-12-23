@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+- The compass direction is now shown by an arrow on the rim in every theme. The position dot no longer turns with the compass; while you move it still points the way you are travelling.
+- Settings has a switch for the compass rim, for all themes. With the rim off, the arrow sits at the edge of the screen and the buttons get more room.
+
 ## 1.4.0
 
 - Compass: a BNO055 sensor (Adafruit 2472) on the I2C lines is found by itself. The position arrow and the pointer in the compass theme then show which way the device points, also when standing still.

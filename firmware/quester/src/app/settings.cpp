@@ -14,6 +14,7 @@ void Settings::load() {
   zoom = p.getUChar("zoom", zoom);
   theme = p.getUChar("theme", 0);
   hide = p.getUShort("hide", 0);
+  rim = p.getBool("rim", true);
   travel = p.getUChar("travel", 0);
   charge = p.getUChar("charge", 0); if (charge > 2) charge = 0;
   compassOffset = p.getShort("coff", 0); compassDown = p.getBool("cdown", false);
@@ -38,6 +39,7 @@ void Settings::save() {
   p.putUChar("zoom", zoom);
   p.putUChar("theme", theme);
   p.putUShort("hide", hide);
+  p.putBool("rim", rim);
   p.putUChar("travel", travel);
   p.putUChar("charge", charge);
   p.putShort("coff", compassOffset); p.putBool("cdown", compassDown);

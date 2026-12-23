@@ -242,39 +242,47 @@ static void drawRing(lv_event_t* e) {
   static const char* pts[4] = {"N", "E", "S", "W"};
   for (int i = 0; i < 4; i++) {
     float s = sinf(i * 90 * kRad), k = -cosf(i * 90 * kRad);
-    if (seen(c + k * 214, 22)) label(l, pts[i], &font_l, i ? p.text : p.alert, (int)(c + s * 214) - 20, (int)(c + k * 214) - 19, 40, 38);
-  }
-  if (known) {  // heading pointer, only with a compass fitted
-    float s = sinf(heading * kRad), k = -cosf(heading * kRad);
-    if (seen(c + k * 195, 30)) {
-      lv_opa_t o = sure ? 255 : 120;
-      auto pt = [&](float r, float side, float& x, float& y) { x = c + s * r - k * side; y = c + k * r + s * side; };
-      float x[3], y[3];
-      pt(212, 0, x[0], y[0]); pt(178, -17, x[1], y[1]); pt(178, 17, x[2], y[2]);
-      tri(l, x[0], y[0], x[1], y[1], x[2], y[2], p.ink, o);
-      pt(207, 0, x[0], y[0]); pt(181, -12, x[1], y[1]); pt(181, 12, x[2], y[2]);
-      tri(l, x[0], y[0], x[1], y[1], x[2], y[2], p.accent, o);
-    }
+    if (seen(c + k * 214, 22)) label(l, pts[i], &font_l, i ? p.text : settings.theme == Fantasy ? p.accent : p.alert, (int)(c + s * 214) - 20, (int)(c + k * 214) - 19, 40, 38);
   }
 }
-static lv_obj_t* ring = nullptr;
-lv_obj_t* compassRing(lv_obj_t* parent) {
+static float reach() { return settings.rim ? 195 : 213; }  // middle of the pointer; without the ring it sits at the edge of the screen
+static void drawPointer(lv_event_t* e) {
+  if (!known) return;
+  lv_layer_t* l = lv_event_get_layer(e);
+  const lv_area_t clip = l->_clip_area;
+  const Palette& p = cur();
+  constexpr int c = 233;
+  const float s = sinf(heading * kRad), k = -cosf(heading * kRad), m = reach();
+  if (c + k * m + 30 < clip.y1 || c + k * m - 30 > clip.y2) return;
+  lv_opa_t o = sure ? 255 : 120;
+  auto pt = [&](float r, float side, float& x, float& y) { x = c + s * r - k * side; y = c + k * r + s * side; };
+  float x[3], y[3];
+  pt(m + 17, 0, x[0], y[0]); pt(m - 17, -17, x[1], y[1]); pt(m - 17, 17, x[2], y[2]);
+  tri(l, x[0], y[0], x[1], y[1], x[2], y[2], p.ink, o);
+  pt(m + 12, 0, x[0], y[0]); pt(m - 14, -12, x[1], y[1]); pt(m - 14, 12, x[2], y[2]);
+  tri(l, x[0], y[0], x[1], y[1], x[2], y[2], p.accent, o);
+}
+static lv_obj_t* overlay(lv_obj_t* parent, lv_event_cb_t draw) {
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_set_size(o, 466, 466);
   lv_obj_remove_flag(o, (lv_obj_flag_t)(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-  lv_obj_add_event_cb(o, drawRing, LV_EVENT_DRAW_MAIN, nullptr);
-  lv_obj_add_event_cb(o, [](lv_event_t* e) { if (ring == lv_event_get_target(e)) ring = nullptr; }, LV_EVENT_DELETE, nullptr);
-  ring = o;
+  lv_obj_add_event_cb(o, draw, LV_EVENT_DRAW_MAIN, nullptr);
   return o;
+}
+void compassRing(lv_obj_t* parent) { overlay(parent, drawRing); }
+static lv_obj_t* pointer = nullptr;
+void compassPointer(lv_obj_t* parent) {
+  pointer = overlay(parent, drawPointer);
+  lv_obj_add_event_cb(pointer, [](lv_event_t* e) { if (pointer == lv_event_get_target(e)) pointer = nullptr; }, LV_EVENT_DELETE, nullptr);
 }
 void setHeading(bool m, bool k, float d) {
   if (m == sure && k == known && fabsf(remainderf(d - heading, 360)) < 1) return;
   auto touch = [] {  // redraw only around the pointer
-    if (!ring || !known) return;
-    int x = 233 + (int)(sinf(heading * kRad) * 195), y = 233 - (int)(cosf(heading * kRad) * 195);
+    if (!pointer || !known) return;
+    int x = 233 + (int)(sinf(heading * kRad) * reach()), y = 233 - (int)(cosf(heading * kRad) * reach());
     lv_area_t a{x - 26, y - 26, x + 26, y + 26};
-    lv_obj_invalidate_area(ring, &a);
+    lv_obj_invalidate_area(pointer, &a);
   };
   touch();
   sure = m; known = k; heading = d;
