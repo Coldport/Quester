@@ -37,7 +37,7 @@ static char query[120] = "", mapName[32] = "", wifiHost[80] = "", wifiCode[12] =
 static std::vector<world::Place> places; static bool searching = false, placesArePark = false; static std::string placesNote;
 static int look = 0, hideMask = 0;
 static bool showContours = true, showRelief = true;
-static const char* const kThemeNames[] = {"Trail sign", "Compass", "Street racer", "Vice coast", "Fantasy map", "Blueprint", "Terminal", "Arctic", "Red planet"};
+static const char* const kThemeNames[] = {"Trail sign", "Compass", "Street racer", "Vice coast", "Fantasy map", "Blueprint", "Terminal", "Arctic", "Red planet", "Nordic"};
 static constexpr int kThemeCount = IM_ARRAYSIZE(kThemeNames);
 static bool high = false, relief = true, night = false, imperial = false, toSd = true, haveArea = false, removeAsk = false;
 static world::Plan plan; static bool planning = false, planStale = false; static double planAt = 0; static std::atomic<bool> planCancel{false};
@@ -459,7 +459,8 @@ static void themeCard(int id, float w) {
                               {0x0B0E16, 0x2C4059, 0xFFE100, 0xFF2D6F, 0x121724, 0x00B8E6, 0xFFE100}, {0x3A2352, 0x9A5CA6, 0xFF6FB5, 0xFFD84D, 0x4A2468, 0xFF6FB5, 0xFFC23D},
                               {0xEFE4C4, 0xB9A27A, 0x24170C, 0xB0281A, 0xE6D8B0, 0x3A2716, 0x9C2314},
                               {0x12408A, 0x4E82C4, 0xE6F1FF, 0xFFD866, 0x164A9C, 0xCFE3FB, 0xFFD866}, {0x04100A, 0x1C7A42, 0x5CFF8A, 0xFFC04A, 0x0A2415, 0x2FBF68, 0x5CFF8A},
-                              {0xF2F6FA, 0x9DB8CE, 0x4F8FC9, 0xD8432F, 0xDCE8F1, 0x6F94B5, 0x7FB4D6}, {0x7A3B24, 0xC07A4C, 0xFFD9A0, 0x7CF0E0, 0x5A2616, 0xC9713E, 0xFFB25A}};
+                              {0xF2F6FA, 0x9DB8CE, 0x4F8FC9, 0xD8432F, 0xDCE8F1, 0x6F94B5, 0x7FB4D6}, {0x7A3B24, 0xC07A4C, 0xFFD9A0, 0x7CF0E0, 0x5A2616, 0xC9713E, 0xFFB25A},
+                              {0x4A514E, 0x99A19D, 0xE6DEC4, 0xF0C75E, 0x1B1F21, 0x8C918F, 0xDCD0A8}};
   static_assert(IM_ARRAYSIZE(mini) == kThemeCount, "a picture for every theme");
   auto col = [](uint32_t v) { return IM_COL32(v >> 16, v >> 8 & 255, v & 255, 255); };
   const Mini& m = mini[id];
