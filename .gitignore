@@ -240,3 +240,7 @@ library/imgui/
 library/sdl/
 .DS_Store
 !desktop/windows/quester.manifest
+
+# CAD sources: the board model and working files
+CAD/SW/
+CAD/STL/*.3mf

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build everything and collect the release files in dist/. Needs arduino-cli, Docker and Xcode's command line tools.
+# Build everything and collect the release files in dist/. Files of other versions there are kept. Needs arduino-cli, Docker and Xcode's command line tools.
 set -e
 cd "$(dirname "$0")/.."
 if pgrep -qx Quester; then echo "Quit the Quester app first."; exit 1; fi
 V=$(sed -n 's/.*QUESTER_VERSION "\(.*\)".*/\1/p' firmware/quester/src/core/version.h)
 [ "$1" = package ] || tools/build.sh
 [ "$1" = package ] || { tools/build-app.sh; tools/build-other.sh linux & L=$!; tools/build-other.sh windows; wait $L; }
-rm -rf dist build/pkg; mkdir -p dist build/pkg/root
+rm -rf build/pkg dist/Quester-$V-* dist/SHA256SUMS.txt; mkdir -p dist build/pkg/root
 cp build/quester-firmware.bin dist/Quester-$V-firmware.bin
 # Mac. Not relocatable, so the installer always puts it in Applications.
 cp -R build/Quester.app build/pkg/root/
@@ -26,4 +26,4 @@ docker run --rm --platform linux/amd64 -v "$PWD/build/pkg:/p" quester-linux sh -
 mv build/pkg/q.deb dist/Quester-$V-linux-amd64.deb; mv build/pkg/$N.tar.gz dist/
 # Windows
 N=Quester-$V-windows-x64; mkdir -p build/pkg/$N; cp -R build/windows/. build/pkg/$N/; (cd build/pkg && zip -qr ../../dist/$N.zip $N)
-(cd dist && shasum -a 256 * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+(cd dist && shasum -a 256 Quester-$V-*.{bin,pkg,deb,gz,zip} > SHA256SUMS.txt && cat SHA256SUMS.txt)
