@@ -23,6 +23,7 @@
 #include "mapview.h"
 #include "net.h"
 #include "ota.h"
+#include "places.h"
 #include "recorder.h"
 #include "settings.h"
 #include "theme.h"
@@ -40,9 +41,12 @@ Fn pageLeave;  // once, when the page is replaced in any way
 lv_image_dsc_t scene{};
 board::Power power;
 
+int pickFor = 0;  // whose place is being looked for: 0 none yet, 1 the start, 2 the target
+
 void showMap(); void showMenu(); void showHike(); void showTrails(); void showTrail(const storage::FileInfo& f); void showGetMaps();
-void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide(); void showPlan(); void showEnd(bool first);
+void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide(); void showPlan(); void showEnd(bool first); void showSaved();
 void showKeyboard(const char* title, const std::string& text, bool secret, std::function<void(std::string)> ok, Fn back);
+Fn savedBack = showMap;  // the map or the Find page, whichever opened the list
 
 // ---------- helpers ----------
 const char* modeIcon(int m) { static const char* const i[] = {IC_WALK, IC_TREKKING, IC_BIKE, IC_CAR, IC_BUS}; return i[m < route::Modes ? m : 0]; }
@@ -219,6 +223,17 @@ void loadTheme() {
 }
 
 // ---------- map ----------
+uint32_t tipUntil = 0;
+std::string tip;        // short message on top of everything
+void say(const std::string& s, int ms = 1800) { tip = s; tipUntil = millis() + ms; }
+void keepHere() {
+  Fix f = gps::last();
+  if (!f.valid) return say("No GPS position yet");
+  if (auto* p = places::close(f.lat, f.lon)) return say("Already saved: " + p->name);
+  const time_t t = time(nullptr);
+  auto* p = places::save(f.lat, f.lon, t > 1750000000 ? (uint32_t)t : 0);
+  say(p ? "Saved as " + p->name : places::all().size() >= places::kMax ? "The list is full" : "Could not save it");
+}
 void buildMap() {
   const bool ring = settings.rim;
   const int in = ring ? settings.rimWidth - 4 : 0;  // controls sit inside the compass ring
@@ -247,8 +262,23 @@ void buildMap() {
   lv_obj_align(hudFollow, LV_ALIGN_LEFT_MID, 14 + in, -42);
   lv_obj_align(roundBtn(mapScr, 60, IC_TREKKING, kWood, kBlaze, showMenu), LV_ALIGN_LEFT_MID, 14 + in, 42);
 
+  // Save and Recall: next to the lower pair, on the same circle around the middle.
+  {
+    const float x = 189 - in, far = hypotf(x, 42), a = atan2f(42, x) + 2 * asinf(34 / far);
+    const int sx = (int)lroundf(far * cosf(a)), sy = (int)lroundf(far * sinf(a));
+    auto named = [](const char* icon, const char* name, Fn f) {
+      lv_obj_t* b = roundBtn(mapScr, 64, "", kWood, kCream, std::move(f));
+      lv_obj_set_ext_click_area(b, 2);
+      lv_obj_align(text(b, &icon_s, kBlaze, icon), LV_ALIGN_CENTER, 0, -13);
+      lv_obj_align(text(b, &font_s, kCream, name), LV_ALIGN_CENTER, 0, 9);
+      return b;
+    };
+    lv_obj_align(named(IC_MAP_PIN, "Save", keepHere), LV_ALIGN_CENTER, -sx, sy);
+    lv_obj_align(named(IC_FLAG, "Recall", [] { pickFor = 0; savedBack = showMap; showSaved(); }), LV_ALIGN_CENTER, sx, sy);
+  }
+
   hudRec = box(mapScr);
-  lv_obj_set_size(hudRec, 196, 52);
+  lv_obj_set_size(hudRec, ring ? 196 - std::max(0, wide) * 3 : 196, 52);
   lv_obj_align(hudRec, LV_ALIGN_BOTTOM_MID, 0, -20 - in - (ring ? bend : 0));
   lv_obj_set_style_radius(hudRec, 26, 0);
   lv_obj_set_style_bg_color(hudRec, C(kWood), 0);
@@ -396,13 +426,59 @@ const KindLook kKinds[] = {{nearby::Water, IC_DROPLET, "Water", "Taps, springs, 
                            {nearby::Medical, IC_PLUS, "Help", "Medical, rangers, police, fire"}, {nearby::Toilets, IC_TOILET_PAPER, "Toilets", ""},
                            {nearby::Parking, IC_PARKING, "Parking", "And trailheads"}, {nearby::Transit, IC_TRAIN, "Transit", "Trains, buses, ferries"},
                            {nearby::Parks, IC_TREES, "Parks", ""}, {nearby::Peaks, IC_MOUNTAIN, "Peaks", ""}, {nearby::Views, IC_EYE, "Views", "Viewpoints and waterfalls"}};
-int pickFor = 0;  // whose place is being looked for: 0 none yet, 1 the start, 2 the target
 void showFind() {
   page(pickFor == 1 ? "Find a start" : pickFor == 2 ? "Find a target" : "Find", [] { guide::cancel(); if (pickFor) showEnd(pickFor == 1); else showMenu(); });
   auto g = guide::info();
   if (g.active && !pickFor) sign(IC_FLAG, g.name, "On the map now", showGuide);
+  sign(IC_MAP_PIN, "Saved places", places::all().empty() ? "None yet. Use Save on the map" : fmt("%u saved", (unsigned)places::all().size()), [] { savedBack = showFind; showSaved(); });
   if (!pickFor) sign(IC_NAVIGATION, "Start to target", "Walk, hike, bike, drive, transit", showPlan);
   for (auto& k : kKinds) { auto kind = k.k; sign(k.icon, k.name, k.sub, [kind] { guide::search(kind); showNear(kind); }); }
+}
+// ---------- saved places ----------
+void showRouting(Fn back);
+std::string placeInfo(const places::Place& p) {
+  double la = 0, lo = 0;
+  Fix f = gps::last();
+  if (f.valid) { la = f.lat; lo = f.lon; } else mapview::center(la, lo);
+  const float far = geo::distance(la, lo, p.lat, p.lon);
+  std::string s = f.valid && far < 10 ? "Here" : dist(far) + " " + nearby::direction(geo::bearing(la, lo, p.lat, p.lon));
+  if (p.at) { time_t t = p.at + settings.tzMin * 60; struct tm m; gmtime_r(&t, &m); char d[24]; strftime(d, sizeof d, "  %e %b %H:%M", &m); s += d; }
+  return s;
+}
+void showPlace(size_t i) {
+  if (i >= places::all().size()) return showSaved();
+  const auto p = places::all()[i];
+  page("Saved place", showSaved);
+  note(p.name, kCream);
+  lv_obj_t* where = note(placeInfo(p));
+  auto aim = [p] { guide::start = {}; guide::target = {true, p.name, {p.lat, p.lon}}; };
+  wideBtn(body, (std::string("Go there: ") + route::name((route::Mode)settings.travel)).c_str(), kMoss, [aim, i] { aim(); guide::go((route::Mode)settings.travel); showRouting([i] { showPlace(i); }); });
+  wideBtn(body, "Other ways to go", kWood, [aim] { aim(); showPlan(); });
+  wideBtn(body, "Show on map", kWood, [p] { mapview::setFollow(false); mapview::setCenter(p.lat, p.lon); showMap(); });
+  wideBtn(body, "Rename", kWood, [i, p] { showKeyboard("Name", p.name, false, [i](std::string n) { if (!n.empty() && !places::rename(i, n)) say("Could not save it"); showPlace(i); }, [i] { showPlace(i); }); });
+  wideBtn(body, "Delete", kRed, [i, p] { confirm("Delete place?", p.name + " will be gone for good.", "Delete", [i] { places::remove(i); showSaved(); }, [i] { showPlace(i); }); });
+  pageTick = [where, p] { lv_label_set_text(where, placeInfo(p).c_str()); };
+}
+void showSaved() {
+  page("Saved places", [] { if (pickFor) showFind(); else savedBack(); });
+  auto& v = places::all();
+  if (v.empty()) { note("Nothing saved yet.\nTap Save on the map to keep the place where you are.", kCream); return; }
+  Fix f = gps::last();
+  double la = f.lat, lo = f.lon;
+  if (!f.valid) { mapview::center(la, lo); note("No GPS position yet. Distances are from the middle of the map."); }
+  std::vector<std::pair<float, size_t>> order;  // closest first
+  for (size_t i = 0; i < v.size(); i++) order.push_back({geo::distance(la, lo, v[i].lat, v[i].lon), i});
+  std::sort(order.begin(), order.end());
+  for (auto& o : order) {
+    const size_t i = o.second;
+    sign(IC_MAP_PIN, v[i].name, placeInfo(v[i]), [i] {
+      if (!pickFor) return showPlace(i);
+      auto& p = places::all()[i];
+      (pickFor == 1 ? guide::start : guide::target) = {true, p.name, {p.lat, p.lon}};
+      pickFor = 0;
+      showPlan();
+    });
+  }
 }
 void showRouting(Fn back) {
   lv_obj_t* s = blank();
@@ -1243,8 +1319,6 @@ bool pollTouch() {
   return board::readTouch(touch);
 }
 bool pullHint = false;  // a finger rests in the middle after pulling down from the top
-std::string tip;        // short message on top of everything
-uint32_t tipUntil = 0;
 void readCb(lv_indev_t* dev, lv_indev_data_t* d) {
   static int16_t x = 233, y = 233, x0, y0;
   static bool was = false;
@@ -1323,7 +1397,7 @@ void wake() {
 
 void setSaver(bool on) {
   if (on == settings.saver) return;
-  if (on && (download::busy() || ota::percent() >= 0 || console::receiving() >= 0)) { tip = "Wait for the transfer"; tipUntil = millis() + 1800; return; }
+  if (on && (download::busy() || ota::percent() >= 0 || console::receiving() >= 0)) { say("Wait for the transfer"); return; }
   settings.saver = on;
   if (on) {
     settings.saverWifi = settings.wifiOn;
@@ -1336,8 +1410,7 @@ void setSaver(bool on) {
   if (screenOn) { setCpuFrequencyMhz(on ? 160 : 240); board::setBrightness(bright()); }
   mapview::reloadStyle();
   lv_obj_invalidate(lv_screen_active());
-  tip = on ? "Power saving on" : "Power saving off";
-  tipUntil = millis() + 1800;
+  say(on ? "Power saving on" : "Power saving off");
 }
 
 bool begin() {
@@ -1385,7 +1458,12 @@ void loop() {
     pw = p; bt = b;
     if (!screenOn && settings.tapWake && pollTouch()) { if (!touch.count) waitLift = false; else if (!waitLift) wake(); }
   }
-  if (now - lastPower > 5000) { lastPower = now; power = board::readPower(); theme::setPower(power.percent, power.charging, power.usb); }
+  if (now - lastPower > 2000) {
+    lastPower = now; power = board::readPower(); theme::setPower(power.percent, power.charging, power.usb);
+    static bool told = false;  // one peep each time the charger is connected and the battery starts to fill
+    if (!power.usb) told = false;
+    else if (power.charging && !told) told = audio::peep();
+  }
   int lay = layersWanted.exchange(-1);
   if (lay >= 0) {
     settings.hide = (uint16_t)lay;
@@ -1446,8 +1524,8 @@ void loop() {
     lv_display_trigger_activity(nullptr);
   } else if (busy) { lv_obj_delete(busy); busy = busyText = nullptr; }
   static lv_obj_t *pop = nullptr, *popText = nullptr;
-  std::string say = (int32_t)(tipUntil - millis()) > 0 ? tip : pullHint ? (settings.saver ? "Hold to end saving" : "Hold for power saving") : "";
-  if (say.empty()) { if (pop) { lv_obj_delete(pop); pop = popText = nullptr; } }
+  std::string msg = (int32_t)(tipUntil - millis()) > 0 ? tip : pullHint ? (settings.saver ? "Hold to end saving" : "Hold for power saving") : "";
+  if (msg.empty()) { if (pop) { lv_obj_delete(pop); pop = popText = nullptr; } }
   else {
     if (!pop) {
       pop = box(lv_layer_top());
@@ -1461,7 +1539,7 @@ void loop() {
       popText = text(pop, &font_m, kCream, "");
       lv_obj_center(popText);
     }
-    if (say != lv_label_get_text(popText)) lv_label_set_text(popText, say.c_str());
+    if (msg != lv_label_get_text(popText)) lv_label_set_text(popText, msg.c_str());
   }
   if (now - lastTick > 300) { lastTick = now; if (pageTick) { Fn f = pageTick; f(); } }
   guide::loop();
@@ -1484,11 +1562,12 @@ void setRim(bool on, int width) { if (width) settings.rimWidth = (uint8_t)std::m
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
 void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
 bool awake() { return screenOn; }
+void savePlace() { keepHere(); }
 void refresh(uint32_t& ms, uint32_t& sendMs) { ms = refrMs; sendMs = sentUs / 1000; }
 
 void go(const std::string& p) {
   wake();
-  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
+  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "saved") { savedBack = showMap; showSaved(); } else if (p.compare(0, 5, "place") == 0) showPlace(atoi(p.c_str() + 5)); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
   else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
   else if (p == "compass") showCompass(); else if (p == "compasscal") showCompassCal(); else if (p == "compassoffset") showCompassOffset();
   else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();

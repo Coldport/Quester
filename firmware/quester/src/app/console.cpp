@@ -19,6 +19,7 @@
 #include "mapview.h"
 #include "net.h"
 #include "ota.h"
+#include "places.h"
 #include "recorder.h"
 #include "settings.h"
 #include "theme.h"
@@ -123,7 +124,7 @@ static void run(char* l) {
   else if (!strcmp(c, "center")) { mapview::setFollow(false); mapview::setCenter(x, y); }
   else if (!strcmp(c, "swipe")) { int p[5] = {}; sscanf(a, "%d %d %d %d %d", p, p + 1, p + 2, p + 3, p + 4); ui::testSwipe(p[0], p[1], p[2], p[3], p[4]); }
   else if (!strcmp(c, "audio")) {
-    if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav"); else if (!strcmp(a, "stop")) audio::stop();
+    if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav"); else if (!strcmp(a, "peep")) { Serial.println(audio::peep()); delay(500); } else if (!strcmp(a, "stop")) audio::stop();
     Serial.printf("audio state=%d s=%lu level=%d %s\n", (int)audio::state(), (unsigned long)audio::seconds(), audio::level(), audio::error());
     char d[300]; audio::dump(d, sizeof d); Serial.println(d);
   }
@@ -198,6 +199,12 @@ static void run(char* l) {
   else if (!strcmp(c, "theme")) ui::setTheme((int)x);
   else if (!strcmp(c, "rim")) ui::setRim(x > 0, (int)y);
   else if (!strcmp(c, "turn")) { if (*a) settings.turnMap = x > 0; uint32_t rm, sm; ui::refresh(rm, sm); Serial.printf("refresh=%lums send=%lums turn on=%d up=%.0f compose=%lums turns=%lu\n", (unsigned long)rm, (unsigned long)sm, settings.turnMap, mapview::turn(), (unsigned long)mapview::perf().turnMs, (unsigned long)mapview::perf().turns); }
+  else if (!strcmp(c, "places")) {
+    if (!strncmp(a, "save", 4)) ui::savePlace();
+    else if (int n = 0; sscanf(a, "rm %d", &n) == 1) Serial.println(places::remove(n));
+    else if (int n = 0, k = 0; sscanf(a, "name %d %n", &n, &k) == 1 && k) Serial.println(places::rename(n, a + k));
+    for (auto& p : places::all()) Serial.printf("place %.6f %.6f %lu %s\n", p.lat, p.lon, (unsigned long)p.at, p.name.c_str());
+  }
   else if (!strcmp(c, "night")) { settings.night = x > 0; mapview::reloadStyle(); }
   else if (!strcmp(c, "plan")) {
     float r = 5; int z = 14, sd = 0; char n[30] = "Test";

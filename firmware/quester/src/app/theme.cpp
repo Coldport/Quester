@@ -17,11 +17,13 @@ static const Palette kThemes[Count] = {
     {"Blueprint", 0xF4F9FF, 0xA9C6EC, 0x164A9C, 0x2463BE, 0xCFE3FB, 0xFFD866, 0xD9542F, 0x1E8A6A, 0x0A2658},
     {"Terminal", 0xB8FFCB, 0x5FAF78, 0x0A2415, 0x12402A, 0x2FBF68, 0x5CFF8A, 0xC2461E, 0x157A3E, 0x020805},
     {"Arctic", 0x1E2A38, 0x56697E, 0xDCE8F1, 0xBFD3E2, 0x6F94B5, 0x1F6FB2, 0xE79A86, 0x9CD0B4, 0xF4F8FB},  // light, like Fantasy
-    {"Red planet", 0xFFF0E0, 0xE0B595, 0x5A2616, 0x7C3A22, 0xC9713E, 0xFFB25A, 0xD8402A, 0x3D7F78, 0x2A100A}};
+    {"Red planet", 0xFFF0E0, 0xE0B595, 0x5A2616, 0x7C3A22, 0xC9713E, 0xFFB25A, 0xD8402A, 0x3D7F78, 0x2A100A},
+    {"Nordic", 0xF1EFE6, 0xA7ABA8, 0x1B1F21, 0x343B3E, 0x8C918F, 0xDCD0A8, 0xA8322B, 0x3F5F4A, 0x0B0D0E}};
 uint8_t mapStyle(int id) { return id == Racer ? kRacer : id == Vice ? kVice : id >= Fantasy && id < Count ? kFantasy + (id - Fantasy) : kTopo; }
 static bool light() { return settings.theme == Fantasy || settings.theme == Arctic; }
 uint32_t good() { return light() ? 0x3F7A2E : 0x8FD16A; }
 const lv_font_t* face(const lv_font_t* f) {
+  if (settings.theme == Nordic) return f == &font_s ? &nord_s : f == &font_m ? &nord_m : f == &font_l ? &nord_l : f;
   if (settings.theme != Fantasy) return f;
   return f == &font_s ? &fable_s : f == &font_m ? &fable_m : f == &font_l ? &fable_l : f;
 }
@@ -191,6 +193,44 @@ static void paintMars(uint16_t* px, int N) {  // dunes and two small moons
     }
   }
 }
+static void paintNordic(uint16_t* px, int N) {  // a lone peak in the mist, constellations above it, a carved ring around
+  const float m = N / 2.f;
+  static const uint8_t star[][2] = {{110, 74}, {134, 58}, {160, 66}, {178, 92}, {206, 84}, {150, 98}, {62, 112}, {84, 96}, {100, 122}, {40, 132}};  // halves of pixels
+  static const uint8_t join[][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 4}, {2, 5}, {6, 7}, {7, 8}, {6, 9}};
+  for (int x = 0; x < N; x++) {
+    auto jag = [&](float f, float o) { const float t = fmodf(x * f + o, 2.f); return 1 - fabsf(t - 1); };
+    const float dx = x - 236.f, peak = 150 + fabsf(dx) * (dx < 0 ? .92f : 1.06f) + 13 * jag(.071f, .3f) + 7 * jag(.19f, 1.1f);
+    const float mid = 352 - 46 * jag(.013f, .2f) - 14 * jag(.047f, .8f), low = 404 - 20 * jag(.019f, 1.3f) - 6 * jag(.08f, .1f);
+    for (int y = 0; y < N; y++) {
+      const float fog = .5f + .25f * sinf(x * .013f + 2 * sinf(y * .011f)) + .25f * sinf(y * .029f + 1.6f * sinf(x * .009f));
+      uint32_t c = mix(0x0B0D0E, 0x2A3134, y / 420.f * (.65f + .5f * fog));
+      if (y >= peak) {  // snow on the ledges, bare rock on the side in shadow
+        const float d = y - peak, lit = dx + 22 * sinf(y * .06f) < 0 ? 1 : .45f, snow = std::max(0.f, 1 - d / (95 + 40 * sinf(x * .11f + y * .05f)));
+        c = mix(0x20272A, mix(0x2E373B, 0x7D898E, lit), snow * .8f);
+        c = mix(c, 0x2A3134, std::min(1.f, d / 210));
+      }
+      if (y >= mid) c = mix(0x20272A, 0x181D1F, (y - mid) / 70);
+      if (y >= low) c = 0x101415;
+      for (auto& j : join) {
+        const float ax = star[j[0]][0] * 2, ay = star[j[0]][1] * 2 - 60, bx = star[j[1]][0] * 2, by = star[j[1]][1] * 2 - 60, l = (bx - ax) * (bx - ax) + (by - ay) * (by - ay);
+        const float t = std::min(1.f, std::max(0.f, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / l)), d = hypotf(x - ax - t * (bx - ax), y - ay - t * (by - ay));
+        if (y < peak && d < .9f) c = mix(c, 0x9FC4D8, .28f);
+        const float e = std::min(hypotf(x - ax, y - ay), hypotf(x - bx, y - by));
+        if (y < peak && e < 4) c = mix(c, 0xE8F4FA, (1 - e / 4) * .9f);
+      }
+      const float ex = x - m, ey = y - m, r = hypotf(ex, ey) / m;
+      if (r > .9f) {  // two plaited strands between plain bands
+        const float q = atan2f(ey, ex) * 18, a = .952f + .016f * sinf(q), b = .952f - .016f * sinf(q);
+        const bool over = cosf(q) > 0;
+        c = mix(c, 0x0B0D0E, .75f);
+        if (fabsf(r - .985f) < .003f || fabsf(r - .919f) < .003f) c = 0x6E7472;
+        const float da = fabsf(r - a), db = fabsf(r - b), top = over ? da : db, under = over ? db : da;
+        if (top < .0055f) c = 0x8C918F; else if (top > .009f && under < .0055f) c = 0x5E6462;
+      }
+      px[y * N + x] = to565(c);
+    }
+  }
+}
 void paint(int id, uint16_t* px, int n) {
   switch (id) {
     case Compass: return paintCompass(px, n);
@@ -201,6 +241,7 @@ void paint(int id, uint16_t* px, int n) {
     case Terminal: return paintTerminal(px, n);
     case Arctic: return paintArctic(px, n);
     case Mars: return paintMars(px, n);
+    case Nordic: return paintNordic(px, n);
     default: return paintTrail(px, n);
   }
 }
@@ -300,6 +341,12 @@ static void drawBattery(lv_event_t* e) {
       line(l, cx, cy, cx + 12 * c, cy + 12 * s, 2, k);
       for (float d : {-.7f, .7f}) line(l, cx + 7 * c, cy + 7 * s, cx + 7 * c + 4 * cosf(q + d), cy + 7 * s + 4 * sinf(q + d), 2, k);
     }
+  } else if (settings.theme == Nordic) {
+    // A bar that empties from both ends towards the middle, between two pointed caps.
+    const float cx = x + 19, cy = y + 14, half = 11.f * pct / 100;
+    line(l, cx - 12, cy, cx + 12, cy, 9, p.edge, 170); line(l, cx - 12, cy, cx + 12, cy, 6, p.ink);
+    if (pct > 2) line(l, cx - half, cy, cx + half, cy, 4, low ? p.alert : chg ? good() : 0x4FA3C7);
+    for (int k : {-1, 1}) { tri(l, cx + k * 19, cy, cx + k * 14, cy - 5, cx + k * 14, cy + 5, p.edge); line(l, cx + k * 14, cy - 6, cx + k * 14, cy + 6, 2, p.text); }
   } else if (settings.theme == Mars) {
     // Planet with a ring that empties.
     const int cx = x + 20, cy = y + 14;

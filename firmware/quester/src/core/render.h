@@ -33,7 +33,7 @@ enum Show : uint16_t {
   kShowBuildings = 1, kShowSideStreets = 2, kShowPaths = 4, kShowRail = 8, kShowBorders = 16, kShowPlaces = 32, kShowStreetNames = 64, kShowPeaks = 128,
   kShowWaterPoints = 256, kShowParking = 512, kShowStations = 1024, kShowToilets = 2048, kShowCamps = 4096, kShowViews = 8192, kShowWaterNames = 16384, kShowNature = 32768
 };
-enum MapStyle : uint8_t { kTopo, kRacer, kVice, kFantasy, kBlueprint, kTerminal, kArctic, kMars, kStyles };
+enum MapStyle : uint8_t { kTopo, kRacer, kVice, kFantasy, kBlueprint, kTerminal, kArctic, kMars, kNordic, kStyles };
 struct LabelColors { uint32_t ink, place, blue, green, brown, red, halo, route, live; };
 bool darkMap(const RenderOptions& o);
 uint32_t landColor(const RenderOptions& o);

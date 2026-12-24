@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <lvgl.h>
 namespace theme {
-enum Id : uint8_t { TrailSign = 0, Compass = 1, Racer = 2, Vice = 3, Fantasy = 4, Blueprint = 5, Terminal = 6, Arctic = 7, Mars = 8, Count };  // saved and shared with the laptop app: only append
+enum Id : uint8_t { TrailSign = 0, Compass = 1, Racer = 2, Vice = 3, Fantasy = 4, Blueprint = 5, Terminal = 6, Arctic = 7, Mars = 8, Nordic = 9, Count };  // saved and shared with the laptop app: only append
 struct Palette { const char* name; uint32_t text, muted, panel, lit, edge, accent, alert, go, ink; };
 const Palette& palette(int id);
 const lv_font_t* face(const lv_font_t* f);                // the current theme's lettering for font_s, font_m or font_l

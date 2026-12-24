@@ -47,6 +47,10 @@ const Palette kArcticMap = {0xF2F6FA, 0xB4D0D6, 0xE4EEF2, 0xE9F1F4, 0xEEF2F5, 0x
 const Palette kMarsMap = {0x7A3B24, 0x6A3E2C, 0x734026, 0x7A4428, 0x804428, 0x6E3A2C, 0x96532E, 0xC8A090, 0x5E3A34, 0x70341F,
                           0x6C4228, 0x2B4A5C, 0x6FB4C8, 0x9C5A38, 0x9A5A38, 0xC07A4C, 0x2E140C, 0xE8B68A, 0xFFD9A0, 0x3A180E,
                           0x7CF0E0, 0x3A180E, 0xF0C090, 0xD0A088, 0xFFB0D0, 0x4A2214, 0x5E2E1C};
+// Nordic: tundra and snow under a grey sky.
+const Palette kNordicMap = {0x4A514E, 0x24322C, 0x525748, 0x565C4F, 0x5E5D4B, 0x5A5F62, 0x6A6558, 0xA9B3BA, 0x42524F, 0x545554,
+                            0x2C3C32, 0x1C3A52, 0x7FA3B5, 0x77756D, 0x6C7472, 0x99A19D, 0x151A1C, 0xB9B4A4, 0xE6DEC4, 0x1A1E20,
+                            0xF0C75E, 0x1A1E20, 0xCFC6AC, 0x9AA0A2, 0xD0705E, 0x24292B, 0x343B3D};
 
 const Palette& pick(const RenderOptions& o) {
   switch (o.style) {
@@ -57,6 +61,7 @@ const Palette& pick(const RenderOptions& o) {
     case kTerminal: return kTerminalMap;
     case kArctic: return kArcticMap;
     case kMars: return kMarsMap;
+    case kNordic: return kNordicMap;
     default: return o.night ? kNight : kDay;
   }
 }
@@ -124,7 +129,7 @@ void TileRenderer::terrain(dem::Provider& dp, int z, uint32_t x, uint32_t y, con
         }
         sh[j - 1][i - 1] = v;
       }
-    const uint16_t dark = rgb565(night ? 0x000000 : o.style == kFantasy ? 0x4A3420 : 0x3B3A55), light = rgb565(o.style == kVice ? 0xFF9AD0 : o.style == kMars ? 0xE09A66 : o.style == kBlueprint ? 0x7FB0F0 : night ? 0x6E7F73 : 0xFFFFFF);
+    const uint16_t dark = rgb565(night ? 0x000000 : o.style == kFantasy ? 0x4A3420 : 0x3B3A55), light = rgb565(o.style == kVice ? 0xFF9AD0 : o.style == kMars ? 0xE09A66 : o.style == kBlueprint ? 0x7FB0F0 : o.style == kNordic ? 0xDDE5EA : night ? 0x6E7F73 : 0xFFFFFF);
     const float kd = night ? 30.f : o.style == kFantasy ? 13.f : 24.f, kl = night ? 16.f : 40.f;
     for (int cy = 0; cy < 256 / kStep; cy++)
       for (int cx = 0; cx < 256 / kStep; cx++) {
@@ -200,7 +205,7 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
   }
   if (o.style == kTerminal)  // scan lines
     for (int v = 0; v < 256; v += 4) for (int u = 0; u < 256; u++) { uint16_t& q = px[v * 256 + u]; q = mix565(q, rgb565(0x3CE07A), 3); }
-  if (o.style != kFantasy && o.style != kVice && o.style != kArctic && o.style != kMars) return;
+  if (o.style != kFantasy && o.style != kVice && o.style != kArctic && o.style != kMars && o.style != kNordic) return;
   const uint16_t land = rgb565(P.land);
   const uint16_t forest = rgb565(P.forest), park = rgb565(P.park), water = rgb565(P.water), house = rgb565(o.style == kFantasy ? 0xF0DFC0 : P.building);
   auto poly = [&](std::initializer_list<Pt> p, uint32_t c, float op = 1.f) { ras_.reset(); ras_.contour(p.begin(), p.size()); ras_.fill(rgb565(c), op); };
@@ -212,7 +217,7 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
   };
   auto near = [](uint16_t a, uint16_t b) { return std::abs((a >> 11) - (b >> 11)) + std::abs((a >> 5 & 63) - (b >> 5 & 63)) / 2 + std::abs((a & 31) - (b & 31)) <= 5; };
   constexpr int C = 32;
-  const uint32_t ink = o.style == kArctic ? 0x3E6076 : 0x24170C;
+  const uint32_t ink = o.style == kNordic ? 0x0E1416 : o.style == kArctic ? 0x3E6076 : 0x24170C;
   for (int cy = 0; cy < 256 / C; cy++) for (int cx = 0; cx < 256 / C; cx++) {
     uint32_t h = (x * 8 + cx) * 73856093u ^ (y * 8 + cy) * 19349663u;
     h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15;
@@ -243,7 +248,7 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
       }
       continue;
     }
-    if (o.style == kFantasy && heights_ && z >= 11) {  // steep ground becomes a drawn mountain
+    if ((o.style == kFantasy || o.style == kNordic) && heights_ && z >= 11) {  // steep ground becomes a drawn mountain
       int gi = 1 + (cx * C + 16) / 8, gj = 1 + (cy * C + 16) / 8;
       float lo = 1e9f, hi = -1e9f;
       for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { float v = h_[gj + j][gi + i]; lo = std::min(lo, v); hi = std::max(hi, v); }
@@ -253,6 +258,13 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
         float s = std::min(1.f, 0.55f + steep * 0.35f + (h >> 14 & 3) * 0.08f), w = 12 * s, t = 23 * s, bx = cx * C + 13.f + (h >> 16 & 7), by = cy * C + 25.f + (h >> 19 & 3);
         // Pen and ink: a blank face to the west, strokes running down the shaded side.
         const Pt top{bx, by - t}, sh{bx + w * .4f, by - t * .6f}, foot{bx + w, by};
+        if (o.style == kNordic) {  // rock with snow on top
+          poly({{bx - w, by}, {bx - w * .35f, by - t * .72f}, top, sh, foot}, 0x6B7478);
+          poly({top, sh, foot, {bx + w * .1f, by}, {bx + w * .15f, by - t * .5f}}, 0x2F383C);
+          poly({{bx - w * .5f, by - t * .55f}, {bx - w * .35f, by - t * .72f}, top, sh, {bx + w * .52f, by - t * .44f}, {bx + w * .2f, by - t * .56f}, {bx, by - t * .4f}, {bx - w * .22f, by - t * .6f}}, 0xE6ECEF);
+          line({{bx - w, by}, {bx - w * .35f, by - t * .72f}, top, sh, foot}, 1.2f, ink);
+          continue;
+        }
         poly({{bx - w, by}, {bx - w * .35f, by - t * .72f}, top, sh, foot}, 0xF5ECD2);
         for (int k = 0; k < 5; k++) {
           const float q = (k + .5f) / 5, ax = q < .5f ? top.x + (sh.x - top.x) * q * 2 : sh.x + (foot.x - sh.x) * (q * 2 - 1), ay = q < .5f ? top.y + (sh.y - top.y) * q * 2 : sh.y + (foot.y - sh.y) * (q * 2 - 1);
@@ -266,11 +278,11 @@ void TileRenderer::decorate(int z, uint32_t x, uint32_t y, const RenderOptions& 
     if (heights_ && h_[1 + (cy * C + 16) / 8][1 + (cx * C + 16) / 8] > 2400) continue;  // above any forest: shaded ground can look like one
     if (nf >= 4 || (np >= 4 && (h >> 9 & 1))) {
       if (o.style != kVice) {  // inked woods, or firs under snow
-        const uint32_t leaf = o.style == kArctic ? 0xFFFFFF : 0xE6DDB4;
+        const uint32_t leaf = o.style == kNordic ? 0x5F7A6A : o.style == kArctic ? 0xFFFFFF : 0xE6DDB4;
         for (int k = 0; k < (nf >= 4 ? 2 : 1); k++) {
           float tx = X + (k ? 7 : -3), ty = Y + (k ? 5 : 0);
           line({{tx, ty + 2}, {tx, ty + 8}}, 1.6f, ink);
-          if (o.style == kArctic || (h >> (10 + k) & 1)) { poly({{tx, ty - 9}, {tx + 6, ty + 4}, {tx - 6, ty + 4}}, ink); poly({{tx, ty - 6.5f}, {tx + 4, ty + 2.8f}, {tx - 4, ty + 2.8f}}, leaf); line({{tx + 1.5f, ty - 3}, {tx + 3.2f, ty + 2}}, 1.1f, ink, .7f); }
+          if (o.style == kArctic || o.style == kNordic || (h >> (10 + k) & 1)) { poly({{tx, ty - 9}, {tx + 6, ty + 4}, {tx - 6, ty + 4}}, ink); poly({{tx, ty - 6.5f}, {tx + 4, ty + 2.8f}, {tx - 4, ty + 2.8f}}, leaf); line({{tx + 1.5f, ty - 3}, {tx + 3.2f, ty + 2}}, 1.1f, ink, .7f); }
           else { blob(tx, ty - 2, 6, ink); blob(tx, ty - 2, 4.7f, leaf); line({{tx + .5f, ty + 1}, {tx + 2.6f, ty - .5f}, {tx + 2.8f, ty - 3}}, 1.2f, ink, .75f); }
         }
       } else {
@@ -549,7 +561,7 @@ bool TileRenderer::render(TileProvider& tp, dem::Provider& dp, int z, uint32_t x
 }
 
 uint32_t landColor(const RenderOptions& o) { return pick(o).land; }
-bool darkMap(const RenderOptions& o) { return o.style == kRacer || o.style == kVice || o.style == kBlueprint || o.style == kTerminal || o.style == kMars || (o.style == kTopo && o.night); }
+bool darkMap(const RenderOptions& o) { return o.style == kRacer || o.style == kVice || o.style == kBlueprint || o.style == kTerminal || o.style == kMars || o.style == kNordic || (o.style == kTopo && o.night); }
 const LabelColors& labelColors(const RenderOptions& o) {
   static const LabelColors day = {0x2E2A22, 0x5A5345, 0x1F6A97, 0x2F6B2B, 0x8A5B2E, 0xA32716, 0xF8F4E6, 0x7B3FE4, 0xF08A00},
                            night = {0xE9E0C4, 0xB9B198, 0x7CC4E8, 0x9CCB7E, 0xB79468, 0xFF9A6B, 0x141A15, 0x7B3FE4, 0xF08A00},
@@ -559,7 +571,8 @@ const LabelColors& labelColors(const RenderOptions& o) {
                            blueprint = {0xF4F9FF, 0xBFD8F5, 0xA9DCFF, 0xB6F2C8, 0xFFD9A0, 0xFFB199, 0x0C2E66, 0xFFE94A, 0x7CFF9E},
                            terminal = {0xB8FFCB, 0x6FD890, 0x5CF2CC, 0x8CFF6A, 0xFFC870, 0xFFB040, 0x020805, 0xFFE066, 0xFF9A2E},
                            arctic = {0x1E2A38, 0x4E6074, 0x1B5F94, 0x2C6B4A, 0x7A5A3A, 0xB5301C, 0xFFFFFF, 0x7B3FE4, 0xF08A00},
-                           mars = {0xFFF0E0, 0xE8C2A4, 0x9CE0F0, 0xC8E8A0, 0xFFC890, 0xFFD060, 0x3A180E, 0x5CF0FF, 0xE8FF5A};
+                           mars = {0xFFF0E0, 0xE8C2A4, 0x9CE0F0, 0xC8E8A0, 0xFFC890, 0xFFD060, 0x3A180E, 0x5CF0FF, 0xE8FF5A},
+                           nordic = {0xF6F4EC, 0xCDD0CA, 0xA6CDE0, 0xB9CD9E, 0xDABB8C, 0xF0C75E, 0x14181A, 0x5CC8FF, 0xF0A830};
 
   switch (o.style) {
     case kRacer: return racer;
@@ -569,6 +582,7 @@ const LabelColors& labelColors(const RenderOptions& o) {
     case kTerminal: return terminal;
     case kArctic: return arctic;
     case kMars: return mars;
+    case kNordic: return nordic;
     default: return o.night ? night : day;
   }
 }
