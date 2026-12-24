@@ -1,6 +1,8 @@
 #include "audio.h"
 #include <Arduino.h>
 #include <ESP_I2S.h>
+#include <driver/i2s_std.h>
+#include <esp_heap_caps.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -15,6 +17,7 @@ std::atomic<State> st{State::Idle};
 std::atomic<bool> quit{false};
 std::atomic<uint32_t> samples{0};
 std::atomic<int> lvl{0};
+std::atomic<int> peeps{0};
 const char* why = "";
 int peakL = 0, peakR = 0;
 std::string file;
@@ -107,6 +110,45 @@ void run(void*) {
   st = State::Idle;
   vTaskDelete(nullptr);
 }
+// Has its own small sound output: the full one needs about 17 KB of internal memory, which is scarce with Wi-Fi on.
+void peepTask(void*) {
+  i2s_chan_handle_t tx = nullptr;
+  i2s_chan_config_t c = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
+  c.dma_desc_num = 3; c.dma_frame_num = 160; c.auto_clear = true;
+  i2s_std_config_t k = {.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kRate), .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+                        .gpio_cfg = {.mclk = (gpio_num_t)kMclk, .bclk = (gpio_num_t)kBclk, .ws = (gpio_num_t)kWs, .dout = (gpio_num_t)kDout, .din = I2S_GPIO_UNUSED, .invert_flags = {}}};
+  bool ok = i2s_new_channel(&c, &tx, nullptr) == ESP_OK && i2s_channel_init_std_mode(tx, &k) == ESP_OK && i2s_channel_enable(tx) == ESP_OK;
+  if (!ok) why = "Sound hardware is busy";
+  else if (!(ok = speakerOn())) why = "The speaker did not answer";
+  if (ok) {
+    pinMode(kAmp, OUTPUT);
+    digitalWrite(kAmp, HIGH);
+    constexpr int kQuiet = kRate / 25, kNote = kRate * 7 / 100;  // 40 ms for the amplifier to settle, then 70 ms a note
+    float phase = 0;
+    int16_t b[160];
+    for (int i = 0; i < kQuiet * 2 + kNote * 2 && !quit; i += 80) {
+      for (int j = 0; j < 80; j++) {
+        const int t = i + j - kQuiet, at = t % kNote;
+        float v = 0;
+        if (t >= 0 && t < kNote * 2) {
+          phase += 2 * (float)M_PI * (t < kNote ? 1500 : 2000) / kRate;
+          if (phase > 2 * (float)M_PI) phase -= 2 * (float)M_PI;
+          v = 9000 * sinf(phase) * std::min({1.f, at / 80.f, (kNote - at) / 400.f});
+        }
+        b[j * 2] = b[j * 2 + 1] = (int16_t)v;
+      }
+      size_t n;
+      if (i2s_channel_write(tx, b, sizeof b, &n, 200) != ESP_OK) { why = "The speaker stopped"; break; }
+    }
+    delay(35);
+    digitalWrite(kAmp, LOW);
+    if (!why[0]) peeps++;
+  }
+  if (spk) set(spk, {{0x32, 0x00}, {0x12, 0x02}, {0x0D, 0xFC}});
+  if (tx) { i2s_channel_disable(tx); i2s_del_channel(tx); }
+  st = State::Idle;
+  vTaskDelete(nullptr);
+}
 bool launch(State s) {
   stop();
   why = "";
@@ -123,13 +165,20 @@ bool launch(State s) {
 bool record(const std::string& p, uint64_t max) { stop(); file = p; limit = std::min<uint64_t>(max, 0x7FFFFFFF); return launch(State::Recording); }
 bool play(const std::string& p) { stop(); file = p; return launch(State::Playing); }
 bool signal() { return launch(State::Signal); }
+bool peep() {
+  if (st != State::Idle || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 20000) return false;  // leave room for Wi-Fi
+  why = ""; quit = false; st = State::Peep;
+  if (xTaskCreatePinnedToCore(peepTask, "peep", 3584, nullptr, 5, nullptr, 0) == pdPASS) return true;
+  st = State::Idle;
+  return false;
+}
 void stop() { quit = true; for (int i = 0; i < 300 && st != State::Idle; i++) delay(10); }
 State state() { return st; }
 uint32_t seconds() { return samples / kRate; }
 int level() { return lvl; }
 const char* error() { return why; }
 void dump(char* out, size_t n) {  // console: did the microphone chip keep its settings?
-  int o = snprintf(out, n, "peak L=%d R=%d mic:", peakL, peakR);
+  int o = snprintf(out, n, "peeps=%d peak L=%d R=%d mic:", (int)peeps, peakL, peakR);
   peakL = peakR = 0;
   for (uint8_t r : {0x00, 0x01, 0x02, 0x06, 0x07, 0x08, 0x11, 0x12, 0x40, 0x41, 0x43, 0x44, 0x47, 0x4B, 0x4C, 0x3D, 0x3E}) { uint8_t v = 0xEE; if (mic) board::regRead(mic, r, v); if (o < (int)n) o += snprintf(out + o, n - o, " %02x=%02x", r, v); }
 }
