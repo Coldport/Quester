@@ -8,6 +8,7 @@
 - Settings has a switch for the compass rim and a slider for its thickness, for all themes. With the rim off, the arrow sits at the edge of the screen and the buttons get more room.
 - Save and Recall on the map: Save keeps the place where you are, Recall lists saved places, closest first, and navigates to one. They can be renamed and deleted, and used as a start or target.
 - A short, soft sound when the battery starts charging, different in each theme.
+- Settings has an Audio page with the volume of the charging sound and of voice note playback.
 - Five new themes, each with its own map drawing: Blueprint, Terminal, Arctic, Red planet and Nordic.
 - The Fantasy map is drawn in pen and ink like the maps in old quest novels: hatched mountains, red lettering, inked shores and its own typefaces.
 - Themes are chosen from a list, on the device and in the laptop app.

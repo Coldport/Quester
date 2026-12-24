@@ -20,6 +20,9 @@ std::atomic<uint32_t> samples{0};
 std::atomic<int> lvl{0};
 std::atomic<int> peeps{0};
 int tuneNow = 0;
+constexpr uint8_t kSosLevel = 0xE5;  // register 0x32 of the speaker chip: 0.5 dB a step, 0xBF is 0 dB
+uint8_t outLevel = kSosLevel;
+uint8_t levelOf(int volume) { return volume <= 0 ? 0 : 0xF1 - (100 - std::min(volume, 100)) * 4 / 5; }
 const char* why = "";
 int peakL = 0, peakR = 0;
 std::string file;
@@ -36,7 +39,7 @@ bool speakerOn() {
   if (!set(spk, {{0x00, 0x1F}})) return false;
   delay(20);
   return set(spk, {{0x00, 0x00}, {0x00, 0x80}, {0x01, 0x3F}, {0x02, 0x00}, {0x03, 0x10}, {0x04, 0x10}, {0x05, 0x00}, {0x06, 0x03}, {0x07, 0x00}, {0x08, 0xFF},
-                   {0x09, 0x0C}, {0x0A, 0x0C}, {0x0D, 0x01}, {0x0E, 0x02}, {0x12, 0x00}, {0x13, 0x10}, {0x1C, 0x6A}, {0x37, 0x08}, {0x32, 0xE5}});
+                   {0x09, 0x0C}, {0x0A, 0x0C}, {0x0D, 0x01}, {0x0E, 0x02}, {0x12, 0x00}, {0x13, 0x10}, {0x1C, 0x6A}, {0x37, 0x08}, {0x32, outLevel}});
 }
 bool micOn() {
   if (!mic) mic = board::addDevice(0x40, 100000);
@@ -165,11 +168,12 @@ bool launch(State s) {
 }  // namespace
 
 bool record(const std::string& p, uint64_t max) { stop(); file = p; limit = std::min<uint64_t>(max, 0x7FFFFFFF); return launch(State::Recording); }
-bool play(const std::string& p) { stop(); file = p; return launch(State::Playing); }
-bool signal() { return launch(State::Signal); }
-bool peep(int tune) {
+bool play(const std::string& p, int volume) { stop(); file = p; outLevel = levelOf(volume); return launch(State::Playing); }
+bool signal() { stop(); outLevel = kSosLevel; return launch(State::Signal); }
+bool peep(int tune, int volume) {
+  if (volume <= 0) return true;  // turned off
   if (st != State::Idle || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 20000) return false;  // leave room for Wi-Fi
-  why = ""; quit = false; tuneNow = tune; st = State::Peep;
+  why = ""; quit = false; tuneNow = tune; outLevel = levelOf(volume); st = State::Peep;
   if (xTaskCreatePinnedToCore(peepTask, "peep", 3584, nullptr, 5, nullptr, 0) == pdPASS) return true;
   st = State::Idle;
   return false;
@@ -180,7 +184,7 @@ uint32_t seconds() { return samples / kRate; }
 int level() { return lvl; }
 const char* error() { return why; }
 void dump(char* out, size_t n) {  // console: did the microphone chip keep its settings?
-  int o = snprintf(out, n, "peeps=%d peak L=%d R=%d mic:", (int)peeps, peakL, peakR);
+  int o = snprintf(out, n, "peeps=%d level=%02x peak L=%d R=%d mic:", (int)peeps, outLevel, peakL, peakR);
   peakL = peakR = 0;
   for (uint8_t r : {0x00, 0x01, 0x02, 0x06, 0x07, 0x08, 0x11, 0x12, 0x40, 0x41, 0x43, 0x44, 0x47, 0x4B, 0x4C, 0x3D, 0x3E}) { uint8_t v = 0xEE; if (mic) board::regRead(mic, r, v); if (o < (int)n) o += snprintf(out + o, n - o, " %02x=%02x", r, v); }
 }

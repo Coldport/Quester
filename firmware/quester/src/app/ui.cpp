@@ -678,7 +678,7 @@ void showVoice() {
       page("Voice note", showVoice);
       note(f.name, kCream);
       lv_obj_t* now = note("");
-      wideBtn(body, "Play", kBlaze, [f] { if (audio::state() == State::Playing) audio::stop(); else audio::play(f.path); });
+      wideBtn(body, "Play", kBlaze, [f] { if (audio::state() == State::Playing) audio::stop(); else audio::play(f.path, settings.noteVolume); });
       wideBtn(body, "Delete", kRed, [f] { confirm("Delete note?", f.name + " will be gone for good.", "Delete", [f] { storage::remove(f.path); showVoice(); }, showVoice); });
       pageTick = [now] {
         uint32_t n = audio::seconds();
@@ -1126,26 +1126,48 @@ void showCompass() {
 }
 
 // ---------- settings ----------
+lv_obj_t* slider(const char* icon, const char* name, int lo, int hi, int v) {
+  lv_obj_t* r = plank(body, 84);
+  lv_obj_align(text(r, &icon_m, kBlaze, icon), LV_ALIGN_LEFT_MID, 14, 0);
+  lv_obj_align(text(r, &font_m, kCream, name), LV_ALIGN_TOP_LEFT, 64, 8);
+  lv_obj_t* sl = lv_slider_create(r);
+  lv_obj_set_size(sl, 262, 14);
+  lv_obj_align(sl, LV_ALIGN_BOTTOM_LEFT, 70, -17);
+  lv_slider_set_range(sl, lo, hi);
+  lv_slider_set_value(sl, v, LV_ANIM_OFF);
+  lv_obj_set_style_bg_color(sl, C(kBlaze), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(sl, C(kCream), LV_PART_KNOB);
+  lv_obj_set_style_bg_color(sl, C(kInk), 0);
+  lv_obj_set_ext_click_area(sl, 14);
+  return sl;
+}
+void showAudio() {
+  page("Audio", [] { settings.save(); showSettings(); });
+  static const auto title = [](uint8_t v, bool peep) { return std::string(peep ? "Charging sound " : "Playback ") + (v ? fmt("%d%%", v) : "off"); };
+  for (bool peep : {true, false}) {
+    const uint8_t v = peep ? settings.peepVolume : settings.noteVolume;
+    lv_obj_t* sl = slider(peep ? IC_BATTERY_CHARGING : IC_VOLUME, title(v, peep).c_str(), 0, 100, v);
+    lv_obj_add_event_cb(sl, [](lv_event_t* e) {
+      const bool peep = lv_event_get_user_data(e);
+      uint8_t& v = peep ? settings.peepVolume : settings.noteVolume;
+      lv_obj_t* o = (lv_obj_t*)lv_event_get_target(e);
+      const lv_event_code_t c = lv_event_get_code(e);
+      if (c == LV_EVENT_VALUE_CHANGED) { v = (uint8_t)lv_slider_get_value(o); lv_label_set_text(lv_obj_get_child(lv_obj_get_parent(o), 1), title(v, peep).c_str()); }
+      else if (c == LV_EVENT_RELEASED || c == LV_EVENT_PRESS_LOST) {  // let it be heard, but never cut off a recording
+        settings.save();
+        if (audio::state() == audio::State::Peep) audio::stop();
+        audio::peep(settings.theme, v);
+      }
+    }, LV_EVENT_ALL, (void*)(intptr_t)peep);
+  }
+  note("Let go of a slider to hear that volume. Playback is for voice notes, which can sound quieter than this sample.");
+  note("The SOS signal always plays at its own full volume.");
+}
 void showSettings() {
   int y = body && lv_obj_is_valid(body) ? lv_obj_get_scroll_y(body) : 0;
   static bool inside = false;
   page("Settings", [] { inside = false; settings.save(); showMenu(); });
   auto redo = [] { inside = true; settings.save(); showSettings(); };
-  auto slider = [](const char* icon, const char* name, int lo, int hi, int v) {
-    lv_obj_t* r = plank(body, 84);
-    lv_obj_align(text(r, &icon_m, kBlaze, icon), LV_ALIGN_LEFT_MID, 14, 0);
-    lv_obj_align(text(r, &font_m, kCream, name), LV_ALIGN_TOP_LEFT, 64, 8);
-    lv_obj_t* sl = lv_slider_create(r);
-    lv_obj_set_size(sl, 262, 14);
-    lv_obj_align(sl, LV_ALIGN_BOTTOM_LEFT, 70, -17);
-    lv_slider_set_range(sl, lo, hi);
-    lv_slider_set_value(sl, v, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(sl, C(kBlaze), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(sl, C(kCream), LV_PART_KNOB);
-    lv_obj_set_style_bg_color(sl, C(kInk), 0);
-    lv_obj_set_ext_click_area(sl, 14);
-    return sl;
-  };
   lv_obj_add_event_cb(slider(IC_SUN, "Brightness", 20, 255, settings.brightness), [](lv_event_t* e) { settings.brightness = (uint8_t)lv_slider_get_value((lv_obj_t*)lv_event_get_target(e)); board::setBrightness(bright()); }, LV_EVENT_VALUE_CHANGED, nullptr);
   auto flip = [redo](bool Settings::*m, bool map) { return [=] { settings.*m = !(settings.*m); if (map) mapview::reloadStyle(); redo(); }; };
   lv_obj_t* tr = plank(body, 84);
@@ -1200,6 +1222,7 @@ void showSettings() {
   sign(IC_MOUNTAIN, settings.relief ? "Hill shading on" : "Hill shading off", "", flip(&Settings::relief, true));
   sign(IC_MOON, settings.saver ? "Power saving on" : "Power saving off", "Or swipe down and hold in the middle", [redo] { setSaver(!settings.saver); redo(); });
   sign(IC_CURRENT_LOCATION, "Compass", compass::state().present ? "Calibration and offset" : "No sensor found", [] { inside = false; settings.save(); showCompass(); });
+  sign(IC_VOLUME, "Audio", "Charging sound and playback volume", [] { inside = false; settings.save(); showAudio(); });
   sign(IC_CLOCK, settings.sleepSec ? fmt("Screen off after %d s", settings.sleepSec) : std::string("Screen always on"), "Recording continues while it is off", [redo] {
     static const uint16_t o[] = {15, 30, 60, 180, 0};
     int i = 0;
@@ -1462,7 +1485,7 @@ void loop() {
     lastPower = now; power = board::readPower(); theme::setPower(power.percent, power.charging, power.usb);
     static bool told = false;  // one sound, the theme's own, each time the charger is connected and the battery starts to fill
     if (!power.usb) told = false;
-    else if (power.charging && !told) told = audio::peep(settings.theme);
+    else if (power.charging && !told) told = audio::peep(settings.theme, settings.peepVolume);
   }
   int lay = layersWanted.exchange(-1);
   if (lay >= 0) {
@@ -1567,7 +1590,7 @@ void refresh(uint32_t& ms, uint32_t& sendMs) { ms = refrMs; sendMs = sentUs / 10
 
 void go(const std::string& p) {
   wake();
-  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "saved") { savedBack = showMap; showSaved(); } else if (p.compare(0, 5, "place") == 0) showPlace(atoi(p.c_str() + 5)); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
+  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "audio") showAudio(); else if (p == "saved") { savedBack = showMap; showSaved(); } else if (p.compare(0, 5, "place") == 0) showPlace(atoi(p.c_str() + 5)); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
   else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
   else if (p == "compass") showCompass(); else if (p == "compasscal") showCompassCal(); else if (p == "compassoffset") showCompassOffset();
   else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();
