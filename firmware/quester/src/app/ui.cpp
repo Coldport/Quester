@@ -1460,9 +1460,9 @@ void loop() {
   }
   if (now - lastPower > 2000) {
     lastPower = now; power = board::readPower(); theme::setPower(power.percent, power.charging, power.usb);
-    static bool told = false;  // one peep each time the charger is connected and the battery starts to fill
+    static bool told = false;  // one sound, the theme's own, each time the charger is connected and the battery starts to fill
     if (!power.usb) told = false;
-    else if (power.charging && !told) told = audio::peep();
+    else if (power.charging && !told) told = audio::peep(settings.theme);
   }
   int lay = layersWanted.exchange(-1);
   if (lay >= 0) {

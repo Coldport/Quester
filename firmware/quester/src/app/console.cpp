@@ -124,7 +124,7 @@ static void run(char* l) {
   else if (!strcmp(c, "center")) { mapview::setFollow(false); mapview::setCenter(x, y); }
   else if (!strcmp(c, "swipe")) { int p[5] = {}; sscanf(a, "%d %d %d %d %d", p, p + 1, p + 2, p + 3, p + 4); ui::testSwipe(p[0], p[1], p[2], p[3], p[4]); }
   else if (!strcmp(c, "audio")) {
-    if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav"); else if (!strcmp(a, "peep")) { Serial.println(audio::peep()); delay(500); } else if (!strcmp(a, "stop")) audio::stop();
+    if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav"); else if (!strncmp(a, "peep", 4)) { Serial.println(audio::peep(a[4] ? atoi(a + 4) : settings.theme)); delay(1100); } else if (!strcmp(a, "stop")) audio::stop();
     Serial.printf("audio state=%d s=%lu level=%d %s\n", (int)audio::state(), (unsigned long)audio::seconds(), audio::level(), audio::error());
     char d[300]; audio::dump(d, sizeof d); Serial.println(d);
   }

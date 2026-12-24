@@ -58,6 +58,7 @@ LV_FONT_DECLARE(icon_s) LV_FONT_DECLARE(icon_m) LV_FONT_DECLARE(icon_l)
 #define IC_ALERT_TRIANGLE "\xEE" "\xA8" "\x86"
 #define IC_POWER "\xEE" "\xAC" "\x8D"
 #define IC_MAP_PIN "\xEE" "\xAB" "\xA8"
+#define IC_VOLUME "\xEE" "\xAD" "\x91"
 #define IC_BULB "\xEE" "\xA9" "\x91"
 #define IC_ANTENNA "\xEF" "\x82" "\x94"
 #define IC_GAUGE "\xEE" "\xAA" "\xB1"

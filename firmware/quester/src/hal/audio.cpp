@@ -9,6 +9,7 @@
 #include <cstring>
 #include <unistd.h>
 #include <vector>
+#include "../core/chime.h"
 #include "board.h"
 namespace audio {
 namespace {
@@ -18,6 +19,7 @@ std::atomic<bool> quit{false};
 std::atomic<uint32_t> samples{0};
 std::atomic<int> lvl{0};
 std::atomic<int> peeps{0};
+int tuneNow = 0;
 const char* why = "";
 int peakL = 0, peakR = 0;
 std::string file;
@@ -112,6 +114,11 @@ void run(void*) {
 }
 // Has its own small sound output: the full one needs about 17 KB of internal memory, which is scarce with Wi-Fi on.
 void peepTask(void*) {
+  // Computed before it is played: in power saving the processor is too slow to do both at once.
+  const int tones = chime::length(tuneNow);
+  int16_t* wave = (int16_t*)heap_caps_malloc(tones * 2, MALLOC_CAP_SPIRAM);
+  if (!wave) { why = "Out of memory"; st = State::Idle; vTaskDelete(nullptr); return; }
+  for (int i = 0; i < tones; i++) wave[i] = (int16_t)(32000 * std::min(1.f, std::max(-1.f, chime::sample(tuneNow, i))));
   i2s_chan_handle_t tx = nullptr;
   i2s_chan_config_t c = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
   c.dma_desc_num = 3; c.dma_frame_num = 160; c.auto_clear = true;
@@ -123,19 +130,13 @@ void peepTask(void*) {
   if (ok) {
     pinMode(kAmp, OUTPUT);
     digitalWrite(kAmp, HIGH);
-    constexpr int kQuiet = kRate / 25, kNote = kRate * 7 / 100;  // 40 ms for the amplifier to settle, then 70 ms a note
-    float phase = 0;
+    constexpr int kQuiet = kRate / 25;  // 40 ms for the amplifier to settle
+    const int all = kQuiet * 2 + tones;
     int16_t b[160];
-    for (int i = 0; i < kQuiet * 2 + kNote * 2 && !quit; i += 80) {
+    for (int i = 0; i < all && !quit; i += 80) {
       for (int j = 0; j < 80; j++) {
-        const int t = i + j - kQuiet, at = t % kNote;
-        float v = 0;
-        if (t >= 0 && t < kNote * 2) {
-          phase += 2 * (float)M_PI * (t < kNote ? 1500 : 2000) / kRate;
-          if (phase > 2 * (float)M_PI) phase -= 2 * (float)M_PI;
-          v = 9000 * sinf(phase) * std::min({1.f, at / 80.f, (kNote - at) / 400.f});
-        }
-        b[j * 2] = b[j * 2 + 1] = (int16_t)v;
+        const int t = i + j - kQuiet;
+        b[j * 2] = b[j * 2 + 1] = t >= 0 && t < tones ? wave[t] : 0;
       }
       size_t n;
       if (i2s_channel_write(tx, b, sizeof b, &n, 200) != ESP_OK) { why = "The speaker stopped"; break; }
@@ -146,6 +147,7 @@ void peepTask(void*) {
   }
   if (spk) set(spk, {{0x32, 0x00}, {0x12, 0x02}, {0x0D, 0xFC}});
   if (tx) { i2s_channel_disable(tx); i2s_del_channel(tx); }
+  heap_caps_free(wave);
   st = State::Idle;
   vTaskDelete(nullptr);
 }
@@ -165,9 +167,9 @@ bool launch(State s) {
 bool record(const std::string& p, uint64_t max) { stop(); file = p; limit = std::min<uint64_t>(max, 0x7FFFFFFF); return launch(State::Recording); }
 bool play(const std::string& p) { stop(); file = p; return launch(State::Playing); }
 bool signal() { return launch(State::Signal); }
-bool peep() {
+bool peep(int tune) {
   if (st != State::Idle || heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 20000) return false;  // leave room for Wi-Fi
-  why = ""; quit = false; st = State::Peep;
+  why = ""; quit = false; tuneNow = tune; st = State::Peep;
   if (xTaskCreatePinnedToCore(peepTask, "peep", 3584, nullptr, 5, nullptr, 0) == pdPASS) return true;
   st = State::Idle;
   return false;
