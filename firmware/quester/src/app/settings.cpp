@@ -16,6 +16,8 @@ void Settings::load() {
   hide = p.getUShort("hide", 0);
   rim = p.getBool("rim", true); turnMap = p.getBool("turn", true);
   rimWidth = p.getUChar("rimw", 38); if (rimWidth < 20 || rimWidth > 56) rimWidth = 38;
+  peepVolume = p.getUChar("vpeep", 85); if (peepVolume > 100) peepVolume = 85;
+  noteVolume = p.getUChar("vnote", 85); if (noteVolume > 100) noteVolume = 85;
   travel = p.getUChar("travel", 0);
   charge = p.getUChar("charge", 0); if (charge > 2) charge = 0;
   compassOffset = p.getShort("coff", 0); compassDown = p.getBool("cdown", false);
@@ -42,6 +44,7 @@ void Settings::save() {
   p.putUShort("hide", hide);
   p.putBool("rim", rim); p.putBool("turn", turnMap);
   p.putUChar("rimw", rimWidth);
+  p.putUChar("vpeep", peepVolume); p.putUChar("vnote", noteVolume);
   p.putUChar("travel", travel);
   p.putUChar("charge", charge);
   p.putShort("coff", compassOffset); p.putBool("cdown", compassDown);

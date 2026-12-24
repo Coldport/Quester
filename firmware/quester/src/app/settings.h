@@ -18,6 +18,7 @@ struct Settings {
   bool rim = true;            // compass ring around the map, in every theme
   bool turnMap = true;        // the map turns with the compass; otherwise north stays up
   uint8_t rimWidth = 38;      // pixels
+  uint8_t peepVolume = 85, noteVolume = 85;  // percent, see audio.h: charging sound and voice notes
   uint16_t hide = 0;          // Show bits in core/render.h that are off
   uint8_t travel = 0;         // route::Mode last used
   int16_t compassOffset = 0;  // degrees added to the compass, on top of the magnetic correction
