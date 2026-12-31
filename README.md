@@ -37,8 +37,17 @@ The firmware file can also be written at address 0 with esptool. That way erases
 - **Compass** (optional): connect a BNO055 board such as Adafruit 2472 to the I2C pins (SDA, SCL, 3V3, GND). It is found at the next start. Then open Settings, Compass, Calibrate. Do it outdoors, away from metal. The rim then turns like a real compass: its arrow points to true north. The map turns with it, or stays north up if you choose that in Settings. The rim can be switched off or made thicker or thinner in Settings, for every theme. While you navigate, a bar on the rim shows where the target is; turn until it is at the top.
 - Ten themes, most with their own map drawing: Trail sign, Compass, Street racer, Vice coast, Fantasy map, Blueprint, Terminal, Arctic, Red planet, Nordic. The app's Look tab picks the theme and what the map shows.
 - The SOS screen shows your position, and can flash the screen and sound SOS. **It cannot call for help.**
-- Voice notes record and play back on the device.
+- **Voice notes**: hold BOOT for half a second to record, and hold it again to stop. They play back on the device, under Notter on the main screen.
 - Over Wi-Fi, the app and device use an access code. Plugging in the cable once sets it up.
+
+## Notter
+
+Notter on the main screen has four pages; swipe sideways between them: tasks, assistant, recorder and recordings.
+
+- It works together with the Notter app for Mac, a separate project. The app writes down what was said, keeps the tasks and answers questions. It has to be a version that supports Quester; 0.0.5 does not.
+- **Sync**: connect the cable and open Notter. Quit the Quester app first: only one app can use the cable at a time. For Wi-Fi, join a network on Quester, connect the cable once and choose **Set up Wi-Fi** on the app's Device page.
+- **Assistant**: tap the picture, or press BOOT briefly on that page, and ask. Do the same to send the question early or to interrupt. It needs the Notter app open and connected; nothing is answered on the device itself, and questions are not kept as notes.
+- Recordings are in `/notter` on the SD card. Voice notes from before 1.5.0 are listed under **Older notes**.
 
 ## Maps
 
@@ -56,6 +65,7 @@ SD cards must be FAT32.
 
 - `firmware/quester`: the device. `src/core` is portable and shared with the laptop app.
 - `desktop`: the laptop app (SDL3, Dear ImGui).
+- `firmware/quester/src/notter`: voice notes, tasks and the assistant, and the link to the Notter app.
 - `test/host`: tests that run on the Mac.
 - `backups`: the original firmware. Not in git: it can contain saved Wi-Fi passwords.
 

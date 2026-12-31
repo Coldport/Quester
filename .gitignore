@@ -244,3 +244,4 @@ library/sdl/
 # CAD sources: the board model and working files
 CAD/SW/
 CAD/STL/*.3mf
+backups/Notter-0.7.0-app.zip

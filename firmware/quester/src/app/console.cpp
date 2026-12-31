@@ -13,6 +13,12 @@
 #include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
+#include "../notter/face.h"
+#include "../notter/link.h"
+#include "../notter/mic.h"
+#include "../notter/notes.h"
+#include "../notter/player.h"
+#include "../notter/recorder.h"
 #include "download.h"
 #include "guide.h"
 #include "maps.h"
@@ -123,9 +129,17 @@ static void run(char* l) {
   if (!strcmp(c, "page")) ui::go(a);
   else if (!strcmp(c, "center")) { mapview::setFollow(false); mapview::setCenter(x, y); }
   else if (!strcmp(c, "swipe")) { int p[5] = {}; sscanf(a, "%d %d %d %d %d", p, p + 1, p + 2, p + 3, p + 4); ui::testSwipe(p[0], p[1], p[2], p[3], p[4]); }
+  else if (!strcmp(c, "boot")) ui::testBoot((int)x);
   else if (!strcmp(c, "audio")) {
-    if (!strcmp(a, "rec")) audio::record("/int/voice/test.wav", 400000); else if (!strcmp(a, "play")) audio::play("/int/voice/test.wav", settings.noteVolume); else if (!strncmp(a, "peep", 4)) { Serial.println(audio::peep(a[4] ? atoi(a + 4) : settings.theme, settings.peepVolume)); delay(1100); } else if (!strcmp(a, "stop")) audio::stop();
-    Serial.printf("audio state=%d s=%lu level=%d %s\n", (int)audio::state(), (unsigned long)audio::seconds(), audio::level(), audio::error());
+    namespace nt = notter;
+    if (!strcmp(a, "rec")) Serial.println(nt::recorder::start() ? "started" : "refused");
+    else if (!strcmp(a, "play")) { auto v = nt::notes::kept(1); Serial.println(!v.empty() && nt::recorder::play(nt::notes::path(v[0].name)) ? "started" : "refused"); }
+    else if (!strcmp(a, "sos")) Serial.println(audio::signal() ? "started" : "refused");
+    else if (!strcmp(a, "list")) for (auto& n : nt::notes::kept(20)) Serial.printf("note %s %lu\n", nt::notes::path(n.name).c_str(), (unsigned long)n.size);
+    else if (!strncmp(a, "peep", 4)) { Serial.println(audio::peep(a[4] ? atoi(a + 4) : settings.theme, settings.peepVolume)); delay(1100); } else if (!strcmp(a, "stop")) { audio::stop(); nt::player::stop(); nt::recorder::stop(); }
+    auto k = nt::mic::stats();
+    Serial.printf("audio state=%d recording=%d saving=%d playing=%d level=%d error=%s%s\n", (int)audio::state(), nt::mic::recording(), nt::mic::saving(), nt::player::playing(), nt::mic::level(), audio::error(), nt::recorder::problem());
+    Serial.printf("last samples=%lu ms=%lu dropped=%lu clipped=%lu ring=%lu peak=%d\n", (unsigned long)k.samples, (unsigned long)k.ms, (unsigned long)k.dropped, (unsigned long)k.clipped, (unsigned long)k.ringPeak, k.peak);
     char d[300]; audio::dump(d, sizeof d); Serial.println(d);
   }
   else if (!strcmp(c, "code")) Serial.printf("code %lu\n", (unsigned long)settings.pin);  // the cable is trusted; the same code is on the Laptop link page
@@ -231,6 +245,14 @@ static void run(char* l) {
       Serial.println();
     }
   }
+  else if (!strcmp(c, "pace")) { uint32_t n, ms, all, sent; notter::face::pace(n, ms); ui::refresh(all, sent); Serial.printf("pace pictures=%lu at=%lu compute=%lu refresh=%lu send=%lu theme=%d\n", (unsigned long)n, millis(), (unsigned long)ms, (unsigned long)all, (unsigned long)sent, settings.theme); }
+  else if (!strcmp(c, "stacks")) {  // least stack each task ever had left, and what sound and Wi-Fi can still get
+    const UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    std::vector<TaskStatus_t> v(n);
+    const UBaseType_t k = uxTaskGetSystemState(v.data(), n, nullptr);
+    for (UBaseType_t i = 0; i < k; i++) Serial.printf("stack %s %lu\n", v[i].pcTaskName, (unsigned long)v[i].usStackHighWaterMark);
+    Serial.printf("dma free=%u min=%u largest=%u\n", heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  }
   else if (!strcmp(c, "stat")) {
     auto f = gps::last(); auto h = gps::health(); auto p = download::progress(); auto m = mapview::perf(); auto w = board::readPower();
     { auto h = gps::health(); Serial.printf("gpsbus len=%lu wakes=%lu/%lu resets=%lu wait=%lu fail ask=%lu len=%lu req=%lu read=%lu\n", (unsigned long)h.lastLen, (unsigned long)h.wakesOk, (unsigned long)h.wakes, (unsigned long)h.resets, (unsigned long)h.maxWait, (unsigned long)h.stage[0], (unsigned long)h.stage[1], (unsigned long)h.stage[2], (unsigned long)h.stage[3]); }
@@ -248,12 +270,20 @@ static void run(char* l) {
 }
 int receiving() { return rx.on ? (int)(100 - (uint64_t)rx.left * 100 / std::max<uint32_t>(rx.size, 1)) : -1; }
 void loop() {
-  static char b[256];
+  static char b[512];
   if (rx.on) return receive();
+  notter::link::loop();
+  if (notter::link::busy()) return;  // the port belongs to a command from the Notter app
   static int n = 0;
   while (Serial.available()) {
     char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') { b[n] = 0; if (n) run(b); n = 0; if (rx.on) return; }
+    if (c == '\n' || c == '\r') {
+      b[n] = 0;
+      const bool any = n; n = 0;
+      if (!strncmp(b, "notter ", 7)) { if (notter::link::run(b + 7)) return; Serial.println("ERR Out of memory"); }
+      else if (any) run(b);
+      if (rx.on) return;
+    }
     else if (n < (int)sizeof b - 1) b[n++] = c;
   }
 }
