@@ -11,11 +11,16 @@
 #include "../assets/assets.h"
 #include "../core/magnetic.h"
 #include "../core/geo.h"
+#include "../core/wav.h"
 #include "../hal/audio.h"
 #include "../hal/board.h"
 #include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
+#include "../notter/mic.h"
+#include "../notter/notes.h"
+#include "../notter/player.h"
+#include "../notter/recorder.h"
 #include "console.h"
 #include "download.h"
 #include "guide.h"
@@ -152,7 +157,8 @@ lv_timer_t* sosTimer = nullptr;
 void load(lv_obj_t* s) {
   if (pageLeave) { Fn f = std::move(pageLeave); pageLeave = nullptr; f(); }
   if (sosTimer) { lv_timer_delete(sosTimer); sosTimer = nullptr; board::setBrightness(bright()); }
-  if (audio::state() == audio::State::Signal || audio::state() == audio::State::Playing) audio::stop();
+  if (audio::state() == audio::State::Signal) audio::stop();
+  if (notter::player::playing()) notter::player::stop();
   lv_obj_t* old = lv_screen_active();
   lv_screen_load(s);
   if (old && old != mapScr && old != s) lv_obj_delete_async(old);
@@ -628,9 +634,17 @@ void showHike() {
 
 // ---------- saved trails ----------
 // ---------- voice notes ----------
+std::string span(uint32_t s) { return fmt("%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60)); }
+void showNote(const std::string& title, const std::string& path, std::function<bool()> erase) {
+  page("Voice note", showVoice);
+  note(title, kCream);
+  lv_obj_t* now = note("");
+  wideBtn(body, "Play", kBlaze, [path] { if (notter::player::playing()) notter::player::stop(); else notter::recorder::play(path); });
+  wideBtn(body, "Delete", kRed, [title, erase] { confirm("Delete note?", title + " will be gone for good.", "Delete", [erase] { if (!erase()) say("Could not delete it"); showVoice(); }, showVoice); });
+  pageTick = [now] { lv_label_set_text(now, notter::player::playing() ? ("Playing " + span(notter::player::seconds()) + ". Tap Play to stop.").c_str() : notter::recorder::problem()[0] ? notter::recorder::problem() : notter::player::error()); };
+}
 void showVoice() {
-  using audio::State;
-  if (audio::state() == State::Recording) {
+  if (notter::mic::recording()) {
     lv_obj_t* s = blank();
     lv_obj_align(text(s, &font_m, kRed, "Recording"), LV_ALIGN_CENTER, 0, -120);
     lv_obj_t* t = text(s, &font_xl, kCream, "0:00");
@@ -644,13 +658,12 @@ void showVoice() {
     lv_obj_set_style_radius(fill, 7, 0);
     lv_obj_set_style_bg_color(fill, C(kBlaze), 0);
     lv_obj_set_style_bg_opa(fill, 255, 0);
-    lv_obj_align(roundBtn(s, 96, IC_PLAYER_STOP, kRed, kCream, [] { audio::stop(); showVoice(); }), LV_ALIGN_CENTER, 0, 110);
+    lv_obj_align(roundBtn(s, 96, IC_PLAYER_STOP, kRed, kCream, [] { notter::recorder::stop(); showVoice(); }), LV_ALIGN_CENTER, 0, 110);
     pageTick = [=] {
-      if (audio::state() != State::Recording) return showVoice();
-      uint32_t n = audio::seconds();
-      lv_label_set_text(t, fmt("%u:%02u", (unsigned)(n / 60), (unsigned)(n % 60)).c_str());
+      if (!notter::mic::recording()) return showVoice();
+      lv_label_set_text(t, span(notter::mic::seconds()).c_str());
       lv_obj_align(t, LV_ALIGN_CENTER, 0, -50);
-      lv_obj_set_size(fill, std::max(14, 260 * audio::level() / 100), 14);
+      lv_obj_set_size(fill, std::max(14, 260 * notter::mic::level() / 100), 14);
       lv_display_trigger_activity(nullptr);
     };
     load(s);
@@ -658,35 +671,29 @@ void showVoice() {
     return;
   }
   page("Voice notes", showMenu);
-  if (audio::error()[0]) note(audio::error(), kRed);
+  if (notter::recorder::problem()[0]) note(notter::recorder::problem(), kRed);
   wideBtn(body, "Record a note", kBlaze, [] {
-    auto w = storage::sdReady() ? storage::Where::Sd : storage::Where::Internal;
-    uint64_t room = storage::freeBytes(w);
-    if (room < 1500000) return confirm("Storage full", "Delete a map or an old note first.", "Open storage", showStorage, showVoice);
-    time_t t = time(nullptr) + settings.tzMin * 60;
-    struct tm m;
-    gmtime_r(&t, &m);
-    audio::record(storage::root(w) + "/voice/" + fmt("Note %04d-%02d-%02d %02d%02d%02d.wav", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min, m.tm_sec), room - 1000000);
+    if (storage::freeBytes(storage::sdReady() ? storage::Where::Sd : storage::Where::Internal) < (2u << 20)) return confirm("Storage full", "Delete a map or an old note first.", "Open storage", showStorage, showVoice);
+    notter::recorder::start();
     showVoice();
   });
-  auto v = storage::list("voice", ".wav");
-  size_t n = 0;
-  for (auto& f : v) {
-    if (n++ >= 60) break;
-    unsigned sec = f.size > 44 ? (unsigned)((f.size - 44) / 32000) : 0;
-    sign(IC_PLAYER_PLAY, f.name, fmt("%u:%02u, ", sec / 60, sec % 60) + where(f.where), [f] {
-      page("Voice note", showVoice);
-      note(f.name, kCream);
-      lv_obj_t* now = note("");
-      wideBtn(body, "Play", kBlaze, [f] { if (audio::state() == State::Playing) audio::stop(); else audio::play(f.path, settings.noteVolume); });
-      wideBtn(body, "Delete", kRed, [f] { confirm("Delete note?", f.name + " will be gone for good.", "Delete", [f] { storage::remove(f.path); showVoice(); }, showVoice); });
-      pageTick = [now] {
-        uint32_t n = audio::seconds();
-        lv_label_set_text(now, audio::state() == State::Playing ? fmt("Playing %u:%02u. Tap Play to stop.", (unsigned)(n / 60), (unsigned)(n % 60)).c_str() : audio::error());
-      };
-    });
+  const auto kept = notter::notes::kept(60);
+  for (auto& n : kept) {
+    std::string title = "Recording";
+    if (const time_t at = notter::notes::madeAt(n.name)) {
+      const time_t t = at + settings.tzMin * 60;
+      struct tm m;
+      gmtime_r(&t, &m);
+      title = fmt("%04d-%02d-%02d %02d:%02d", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min);
+    }
+    const std::string path = notter::notes::path(n.name);
+    sign(IC_PLAYER_PLAY, title, span(wav::seconds(n.size)) + ", " + where(path.compare(0, 4, "/sd/") ? storage::Where::Internal : storage::Where::Sd), [title, path, name = n.name] { showNote(title, path, [name] { return notter::recorder::remove(name); }); });
   }
-  if (v.empty()) note("Notes you record are kept here and on your SD card.");
+  auto v = storage::list("voice", ".wav");  // from before Notter
+  if (v.size() > 60) v.resize(60);
+  if (!v.empty()) note("Older notes");
+  for (auto& f : v) sign(IC_PLAYER_PLAY, f.name, span(wav::seconds(f.size)) + ", " + where(f.where), [f] { showNote(f.name, f.path, [f] { return storage::remove(f.path); }); });
+  if (kept.empty() && v.empty()) note("Notes you record are kept here and on your SD card.");
 }
 
 // ---------- SOS ----------
@@ -1401,7 +1408,7 @@ void sleepNow() {
   waitLift = true;
   board::setPanelOn(false);
   compass::setActive(false);
-  if (net::state() == net::State::Off) setCpuFrequencyMhz(80);
+  if (net::state() == net::State::Off && !notter::mic::saving()) setCpuFrequencyMhz(80);
 }
 }  // namespace
 
@@ -1483,6 +1490,7 @@ void loop() {
   }
   if (now - lastPower > 2000) {
     lastPower = now; power = board::readPower(); theme::setPower(power.percent, power.charging, power.usb);
+    if (notter::mic::recording() && !power.usb && power.percent >= 0 && power.percent <= 2) notter::recorder::stop();  // while there is power to finish the file
     static bool told = false;  // one sound, the theme's own, each time the charger is connected and the battery starts to fill
     if (!power.usb) told = false;
     else if (power.charging && !told) told = audio::peep(settings.theme, settings.peepVolume);
@@ -1508,6 +1516,10 @@ void loop() {
     if (old != active) lv_obj_delete(old);
   }
   if (uint8_t c[compass::kCal]; compass::captured(c)) { memcpy(settings.compassCal, c, sizeof c); settings.compassSaved = true; settings.save(); }
+  static bool wasSaving = false;
+  const bool saving = notter::mic::saving();
+  if (wasSaving && !saving && !screenOn && net::state() == net::State::Off) setCpuFrequencyMhz(80);  // sleepNow() left it fast for the recording
+  wasSaving = saving;
   if (!screenOn) { delay(30); return; }
   static uint32_t lastTurn = 0;
   if (now - lastTurn > 100) {

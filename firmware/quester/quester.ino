@@ -19,6 +19,7 @@
 #include "src/hal/compass.h"
 #include "src/hal/gps.h"
 #include "src/hal/storage.h"
+#include "src/notter/notes.h"
 
 SET_LOOP_TASK_STACK_SIZE(24 * 1024);
 
@@ -47,6 +48,7 @@ void setup() {
   if (!board::setCharge(settings.charge)) Serial.println("charge speed not set");
   if (uint32_t t = board::rtcRead()) { timeval v{(time_t)t, 0}; settimeofday(&v, nullptr); }
   storage::begin();
+  notter::notes::begin();
   recorder::begin();
   maps.rescan();
   uiReady = ui::begin();

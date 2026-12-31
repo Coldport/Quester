@@ -1,0 +1,94 @@
+#include "notes.h"
+#include <Arduino.h>
+#include <dirent.h>
+#include <esp_random.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <algorithm>
+#include <cstring>
+#include <ctime>
+#include "../core/wav.h"
+#include "../hal/storage.h"
+namespace notter::notes {
+namespace {
+using storage::Where;
+struct File { std::string name; uint32_t size; };
+constexpr time_t kClockValid = 1750000000;  // anything earlier means the clock was never set
+std::vector<std::string> roots() {
+  std::vector<std::string> r;
+  for (Where w : {Where::Sd, Where::Internal}) if (storage::total(w)) r.push_back(storage::root(w) + "/notter");
+  return r;
+}
+void makeDirs(const std::string& r) { for (const char* d : {"", "/new", "/old"}) mkdir((r + d).c_str(), 0775); }
+bool ends(const std::string& n, const char* x) { const size_t k = strlen(x); return n.size() > k && n[0] != '.' && n.compare(n.size() - k, k, x) == 0; }
+bool safe(const std::string& n) { return ends(n, ".wav") && n.size() < 60 && n.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-.") == std::string::npos && n.find("..") == std::string::npos; }
+std::vector<File> scan(const std::string& dir, const char* ext) {
+  std::vector<File> v;
+  DIR* d = opendir(dir.c_str());
+  if (!d) return v;
+  while (dirent* e = readdir(d)) {
+    const std::string n = e->d_name;
+    struct stat st;
+    if (ends(n, ext) && !stat((dir + "/" + n).c_str(), &st)) v.push_back({n, (uint32_t)st.st_size});
+  }
+  closedir(d);
+  std::sort(v.begin(), v.end(), [](const File& a, const File& b) { return a.name < b.name; });
+  return v;
+}
+void rescue(const std::string& root) {
+  for (auto& n : scan(root + "/new", ".part")) {
+    const std::string p = root + "/new/" + n.name;
+    if (n.size < wav::kHeader + wav::kRate) { unlink(p.c_str()); continue; }  // under half a second
+    if (FILE* f = fopen(p.c_str(), "r+b")) {
+      uint8_t h[wav::kHeader];
+      wav::header(h, (n.size - wav::kHeader) & ~1u);
+      const bool ok = fwrite(h, 1, sizeof h, f) == sizeof h;
+      if (fclose(f) == 0 && ok) rename(p.c_str(), (p.substr(0, p.size() - 5) + ".wav").c_str());
+    }
+  }
+}
+void prune(Where w) {  // only notes the laptop has confirmed, oldest first
+  const std::string dir = storage::root(w) + "/notter/old";
+  const uint64_t want = w == Where::Sd ? 200ull << 20 : 6ull << 20;
+  if (storage::freeBytes(w) >= want) return;
+  for (auto& n : scan(dir, ".wav")) { unlink((dir + "/" + n.name).c_str()); if (storage::freeBytes(w) >= want) return; }
+}
+}  // namespace
+
+void begin() { for (auto& r : roots()) { makeDirs(r); rescue(r); } }
+bool create(std::string& part, std::string& final, uint64_t& room) {
+  const Where w = storage::sdReady() ? Where::Sd : Where::Internal;
+  prune(w);
+  room = storage::freeBytes(w);
+  if (room < (2u << 20)) return false;
+  room -= 1u << 20;
+  const std::string root = storage::root(w) + "/notter";
+  makeDirs(root);  // the card may have been changed or formatted since the start
+  // Seconds since 1970 (UTC), or "unset" when the clock was never set, and a random part so that names never repeat.
+  const time_t t = time(nullptr);
+  char n[48];
+  if (t > kClockValid) snprintf(n, sizeof n, "n%010lu_%08lx", (unsigned long)t, (unsigned long)esp_random());
+  else snprintf(n, sizeof n, "unset%05lu_%08lx", (unsigned long)(millis() / 1000), (unsigned long)esp_random());
+  final = root + "/new/" + n + ".wav"; part = root + "/new/" + n + ".part";
+  return true;
+}
+std::vector<Kept> kept(size_t max) {
+  std::vector<Kept> v;
+  for (auto& r : roots()) for (const char* d : {"/new", "/old"}) for (auto& n : scan(r + d, ".wav")) v.push_back({n.name, n.size, d[1] == 'o'});
+  std::sort(v.begin(), v.end(), [](const Kept& a, const Kept& b) { return a.name > b.name; });
+  if (v.size() > max) v.resize(max);
+  return v;
+}
+std::string path(const std::string& n) {
+  if (!safe(n)) return "";
+  for (auto& r : roots()) for (const char* d : {"/new/", "/old/"}) if (access((r + d + n).c_str(), F_OK) == 0) return r + d + n;
+  return "";
+}
+bool erase(const std::string& n) {
+  if (!safe(n)) return false;
+  bool ok = true;
+  for (auto& r : roots()) for (const char* d : {"/new/", "/old/"}) { const std::string p = r + d + n; if (access(p.c_str(), F_OK) == 0 && unlink(p.c_str())) ok = false; }
+  return ok;
+}
+long madeAt(const std::string& n) { long t = 0; return sscanf(n.c_str(), "n%10ld_", &t) == 1 ? t : 0; }
+}  // namespace notter::notes
