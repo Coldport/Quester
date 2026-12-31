@@ -1,5 +1,5 @@
 // Who may use the sound hardware, and what happens to voice notes on the card. Build and run:
-//   clang++ -std=c++20 -g -fsanitize=address,undefined -Itest/host/stub test/host/notter_test.cpp firmware/quester/src/notter/notes.cpp -o build/notter_test && build/notter_test
+//   clang++ -std=c++20 -g -fsanitize=address,undefined -Itest/host/stub test/host/notter_test.cpp firmware/quester/src/notter/{notes,tasks}.cpp -o build/notter_test && build/notter_test
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -10,6 +10,7 @@
 #include "../../firmware/quester/src/core/wav.h"
 #include "../../firmware/quester/src/hal/storage.h"
 #include "../../firmware/quester/src/notter/notes.h"
+#include "../../firmware/quester/src/notter/tasks.h"
 namespace fs = std::filesystem;
 using sound::User;
 static int bad = 0;
@@ -68,10 +69,36 @@ static void files() {
   cardFree = 1ull << 30; fs::remove_all(base / "sd/notter"); CHECK(notes::create(part, final, room)); CHECK(fs::is_directory(fresh));  // a new card
   card = false; CHECK(notes::create(part, final, room)); CHECK(part.find("/int/notter/new/") != std::string::npos); CHECK(notes::kept(10).size() == 1);
 }
+static void moving() {  // counting, and notes from before Notter
+  using namespace notter;
+  card = true;
+  const int had = notes::waiting(); const uint32_t v = notes::version();
+  fs::create_directories(base / "sd/voice"); put(base / "sd/voice/Note 2026-12-31 153101.wav", 44 + 32000);
+  CHECK(notes::import((base / "sd/voice/Note 2026-12-31 153101.wav").string(), 1798731061));
+  CHECK(!fs::exists(base / "sd/voice/Note 2026-12-31 153101.wav")); CHECK(notes::waiting() == had + 1); CHECK(notes::version() != v);
+  CHECK(notes::madeAt(notes::kept(1)[0].name) == 1798731061 || notes::kept(1)[0].name[0] == 'u');
+  CHECK(!notes::import((base / "sd/voice/none.wav").string(), 0)); CHECK(!notes::import("/elsewhere/a.wav", 0));
+}
+static void todo() {
+  using namespace notter;
+  tasks::begin();
+  int more = 0;
+  CHECK(tasks::list(more).empty());
+  CHECK(tasks::replace("2\na1\tt\td\tBuy rope\nb2\tp\to\tFix the\ttent\n", 77, tasks::rev()));
+  auto v = tasks::list(more);
+  CHECK(v.size() == 2 && more == 2 && v[1].text == "Fix the\ttent" && v[1].ongoing && tasks::crc() == 77 && tasks::changed() == 0);
+  const uint32_t rev = tasks::rev();
+  CHECK(tasks::set("a1", 'd')); CHECK(!tasks::set("a1", 'x')); CHECK(!tasks::set("zz", 'd')); CHECK(tasks::changed() == 1);
+  CHECK(!tasks::replace("0\n", 1, rev));  // changed here since the laptop asked
+  CHECK(tasks::changesJson().find("\"id\":\"a1\",\"state\":\"d\"") != std::string::npos);
+  CHECK(!tasks::replace("0\n../x\tt\td\tBad\n", 1, tasks::rev())); CHECK(tasks::list(more).size() == 2);
+  std::ifstream f(base / "sd/notter/tasks.txt"); std::string s((std::istreambuf_iterator<char>(f)), {});
+  CHECK(s.find("a1\td\td\t1\t") != std::string::npos);  // kept for the next start
+}
 int main() {
   char t[] = "/tmp/notter_test_XXXXXX";
   base = mkdtemp(t);
-  owners(); files();
+  owners(); files(); moving(); todo();
   fs::remove_all(base);
   printf(bad ? "%d failed\n" : "all good\n", bad);
   return bad ? 1 : 0;

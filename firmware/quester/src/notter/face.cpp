@@ -1,0 +1,313 @@
+#include "face.h"
+#include "../assets/assets.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+namespace notter::face {
+static void confirm(const std::string& name);  // asks before deleting a recording
+static void choose(const std::string& id);     // opens the states of a task
+namespace {
+constexpr uint32_t kInk = 0xF4EFE6, kSoft = 0xA39C90, kRed = 0xE5484D, kPanel = 0x26231F, kGreen = 0x6FBF73, kBlue = 0x6CA8E8, kAmber = 0xE9A23B;
+lv_obj_t *ring, *top, *big, *btn, *icon, *line, *tiles, *items, *sheet, *dot[3], *kept, *scr;
+lv_obj_t* tile_[3];  // by Page
+std::vector<Note> have;
+std::string sounding;
+Events ev;
+constexpr int W = 466, H = 466;
+std::vector<Task> shown;
+std::string picked, doomed;
+lv_color_t C(uint32_t c) { return lv_color_hex(c); }
+void put(lv_obj_t* l, const char* s) { if (strcmp(lv_label_get_text(l), s)) lv_label_set_text(l, s); }
+lv_obj_t* text(lv_obj_t* p, const lv_font_t* f, uint32_t c, int width) {
+  auto* l = lv_label_create(p);
+  lv_obj_set_style_text_font(l, f, 0);
+  lv_obj_set_style_text_color(l, C(c), 0);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_width(l, width);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_height(l, lv_font_get_line_height(f));
+  lv_label_set_text(l, "");
+  return l;
+}
+struct Look { char state; const char* name; uint32_t color; };
+constexpr Look kLooks[] = {{'t', "To do", kInk}, {'p', "In progress", kBlue}, {'b', "Blocked", kAmber}, {'d', "Done", kGreen}};
+const Look& look(char c) { for (auto& l : kLooks) if (l.state == c) return l; return kLooks[0]; }
+lv_obj_t* box(lv_obj_t* p) { auto* o = lv_obj_create(p); lv_obj_remove_style_all(o); lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE); return o; }
+void dots() { constexpr Page order[] = {Tasks, Recorder, Recordings}; for (int i = 0; i < 3; i++) lv_obj_set_style_bg_color(dot[i], C(order[i] == page() ? kInk : 0x4A453E), 0); }
+void close() { if (sheet) lv_obj_delete_async(sheet); sheet = nullptr; picked.clear(); doomed.clear(); }
+void openSheet() {
+  sheet = box(scr);
+  lv_obj_set_size(sheet, W, H);
+  lv_obj_set_style_bg_color(sheet, C(0), 0);
+  lv_obj_set_style_bg_opa(sheet, LV_OPA_COVER, 0);
+  lv_obj_add_flag(sheet, LV_OBJ_FLAG_CLICKABLE);  // a tap beside the buttons closes it
+  lv_obj_add_event_cb(sheet, [](lv_event_t*) { close(); }, LV_EVENT_CLICKED, nullptr);
+  lv_obj_set_flex_flow(sheet, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(sheet, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(sheet, H / 50, 0);
+}
+lv_obj_t* sheetButton(const char* s, uint32_t back, uint32_t ink) {
+  auto* b = lv_button_create(sheet);
+  lv_obj_set_size(b, W * 64 / 100, H * 13 / 100);
+  lv_obj_set_style_radius(b, 16, 0);
+  lv_obj_set_style_shadow_width(b, 0, 0);
+  lv_obj_set_style_bg_color(b, C(back), 0);
+  auto* n = lv_label_create(b);
+  lv_obj_set_style_text_font(n, &font_m, 0);
+  lv_obj_set_style_text_color(n, C(ink), 0);
+  lv_label_set_text(n, s);
+  lv_obj_center(n);
+  return b;
+}
+void trash(lv_obj_t* row, size_t i) {  // a bin drawn from boxes: the fonts have no icons
+  auto* b = box(row);
+  lv_obj_add_flag(b, LV_OBJ_FLAG_FLOATING);
+  lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(b, 64, 72);
+  lv_obj_align(b, LV_ALIGN_RIGHT_MID, 14, 0);
+  auto part = [&](int w, int h, int y, int radius, bool filled) {
+    auto* o = box(b);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);  // the tap is for the button behind it
+    lv_obj_set_size(o, w, h); lv_obj_align(o, LV_ALIGN_TOP_MID, 0, y); lv_obj_set_style_radius(o, radius, 0);
+    if (filled) { lv_obj_set_style_bg_color(o, C(kSoft), 0); lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0); }
+    else { lv_obj_set_style_border_color(o, C(kSoft), 0); lv_obj_set_style_border_width(o, 3, 0); }
+  };
+  part(10, 3, 22, 1, true); part(26, 3, 27, 1, true); part(20, 20, 32, 4, false);
+  lv_obj_add_event_cb(b, [](lv_event_t* e) { const size_t i = (size_t)(uintptr_t)lv_event_get_user_data(e); if (i < have.size()) confirm(have[i].name); }, LV_EVENT_CLICKED, (void*)(uintptr_t)i);
+}
+}  // namespace
+
+static void confirm(const std::string& name) {
+  close();
+  const Note* n = nullptr;
+  for (auto& k : have) if (k.name == name) n = &k;
+  if (!n) return;
+  const int wide = W * 70 / 100;
+  openSheet();
+  doomed = name;
+  auto line = [&](const lv_font_t* f, uint32_t c, const char* s) { auto* l = text(sheet, f, c, wide); lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP); lv_obj_set_height(l, LV_SIZE_CONTENT); lv_label_set_text(l, s); return l; };
+  line(&font_m, kInk, "Delete recording?");
+  line(&font_s, kSoft, n->title.c_str());
+  line(&font_s, n->synced ? kSoft : kAmber, n->synced ? "The laptop keeps its copy." : "Not on the laptop yet. It will be gone for good.");
+  lv_obj_add_event_cb(sheetButton("Delete", kRed, kInk), [](lv_event_t*) {
+    const char* e = ev.remove ? ev.remove(doomed) : "";
+    if (!e[0]) return close();
+    auto* l = lv_obj_get_child(sheet, 2);
+    lv_label_set_text(l, e);
+    lv_obj_set_style_text_color(l, C(kAmber), 0);
+  }, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_event_cb(sheetButton("Keep", kPanel, kInk), [](lv_event_t*) { close(); }, LV_EVENT_CLICKED, nullptr);
+}
+
+static void choose(const std::string& id) {
+  close();
+  const Task* t = nullptr;
+  for (auto& k : shown) if (k.id == id) t = &k;
+  if (!t) return;
+  openSheet();
+  picked = id;
+  auto* l = text(sheet, &font_s, kSoft, W * 56 / 100);
+  lv_obj_set_height(l, lv_font_get_line_height(&font_s) * 2);
+  lv_label_set_text(l, t->text.c_str());
+  for (auto& k : kLooks) {
+    const bool on = k.state == t->state;
+    auto* b = sheetButton(k.name, on ? k.color : kPanel, on ? 0x14120F : k.color);
+    lv_obj_add_event_cb(b, [](lv_event_t* e) { const std::string id = picked; const char c = (char)(intptr_t)lv_event_get_user_data(e); close(); if (ev.state) ev.state(id, c); }, LV_EVENT_CLICKED, (void*)(intptr_t)k.state);
+  }
+}
+void tasks(const std::vector<Task>& v, int more) {
+  const int at = lv_obj_get_scroll_y(items), wide = W * 74 / 100;
+  shown = v;
+  lv_obj_clean(items);
+  auto head = [&](const char* s, uint32_t c) { auto* l = text(items, &font_s, c, wide); lv_label_set_text(l, s); };
+  if (v.empty()) { auto* l = text(items, &font_m, kSoft, wide); lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP); lv_obj_set_height(l, LV_SIZE_CONTENT); lv_label_set_text(l, "No open tasks"); }
+  for (int kind = 0; kind < 2; kind++) {
+    bool any = false;
+    for (size_t i = 0; i < v.size(); i++) {
+      if (v[i].ongoing != (kind == 1)) continue;
+      if (!any) { head(kind ? "Ongoing" : "Today", kSoft); any = true; }
+      const Look& k = look(v[i].state);
+      auto* r = box(items);
+      lv_obj_set_width(r, wide);
+      lv_obj_set_height(r, LV_SIZE_CONTENT);
+      lv_obj_set_style_bg_color(r, C(kPanel), 0);
+      lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+      lv_obj_set_style_radius(r, 14, 0);
+      lv_obj_set_style_pad_hor(r, 16, 0);
+      lv_obj_set_style_pad_ver(r, 12, 0);
+      lv_obj_set_flex_flow(r, LV_FLEX_FLOW_COLUMN);
+      lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_add_event_cb(r, [](lv_event_t* e) { const size_t i = (size_t)(uintptr_t)lv_event_get_user_data(e); if (i < shown.size()) choose(shown[i].id); }, LV_EVENT_CLICKED, (void*)(uintptr_t)i);
+      auto* l = text(r, &font_m, v[i].state == 'd' ? kSoft : kInk, wide - 32);
+      lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+      lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+      lv_obj_set_height(l, LV_SIZE_CONTENT);
+      lv_label_set_text(l, v[i].text.c_str());
+      auto* n = text(r, &font_s, k.color, wide - 32);
+      lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_LEFT, 0);
+      lv_label_set_text(n, k.name);
+    }
+  }
+  if (more > 0) { char b[48]; snprintf(b, sizeof b, "%d more in the Mac app", more); head(b, kSoft); }
+  lv_obj_update_layout(items);
+  lv_obj_scroll_to_y(items, at, LV_ANIM_OFF);
+  if (!picked.empty()) { const std::string id = picked; choose(id); }  // drawn again, or closed when the task is gone
+}
+void page(Page p, bool slide) { if (p != Tasks) close(); lv_tileview_set_tile(tiles, tile_[p], slide ? LV_ANIM_ON : LV_ANIM_OFF); dots(); }
+Page page() { auto* t = lv_tileview_get_tile_active(tiles); return t == tile_[Tasks] ? Tasks : t == tile_[Recordings] ? Recordings : Recorder; }
+void gone() { sheet = nullptr; picked.clear(); doomed.clear(); }
+static void rowText(lv_obj_t* r, size_t i, const char* playingText) {  // children: title, detail
+  auto* d = lv_obj_get_child(r, 1);
+  put(d, playingText ? playingText : have[i].detail.c_str());
+  lv_obj_set_style_text_color(d, C(playingText ? kGreen : kSoft), 0);
+}
+void playing(const std::string& name, const char* t) {
+  if (name.empty() && sounding.empty()) return;
+  sounding = name;
+  for (size_t i = 0; i < have.size() && i + 1 < lv_obj_get_child_count(kept); i++) rowText(lv_obj_get_child(kept, (int)i + 1), i, have[i].name == name ? t : nullptr);
+}
+void notes(const std::vector<Note>& v, int volume, int older) {
+  const int wide = W * 74 / 100, at = lv_obj_get_scroll_y(kept);
+  have = v;
+  lv_obj_clean(kept);
+  auto* top = box(kept);  // volume
+  lv_obj_set_size(top, W * 54 / 100, 56);
+  auto step = [&](const char* s, lv_align_t a, int d) {
+    auto* b = lv_button_create(top);
+    lv_obj_set_size(b, 60, 52); lv_obj_align(b, a, 0, 0);
+    lv_obj_set_style_radius(b, 14, 0); lv_obj_set_style_shadow_width(b, 0, 0); lv_obj_set_style_bg_color(b, C(kPanel), 0);
+    auto* l = lv_label_create(b); lv_obj_set_style_text_font(l, &font_m, 0); lv_obj_set_style_text_color(l, C(kInk), 0); lv_label_set_text(l, s); lv_obj_center(l);
+    lv_obj_add_event_cb(b, [](lv_event_t* e) { if (ev.volume) ev.volume((int)(intptr_t)lv_event_get_user_data(e)); }, LV_EVENT_CLICKED, (void*)(intptr_t)d);
+  };
+  step("-", LV_ALIGN_LEFT_MID, -10); step("+", LV_ALIGN_RIGHT_MID, 10);
+  auto* loud = text(top, &font_s, kSoft, 110);
+  char b[24]; snprintf(b, sizeof b, "Volume %d", volume);
+  lv_label_set_text(loud, b); lv_obj_center(loud);
+  for (size_t i = 0; i < v.size(); i++) {
+    auto* r = box(kept);
+    lv_obj_set_width(r, wide); lv_obj_set_height(r, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(r, C(kPanel), 0); lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0); lv_obj_set_style_radius(r, 14, 0);
+    lv_obj_set_style_pad_hor(r, 16, 0); lv_obj_set_style_pad_ver(r, 12, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r, [](lv_event_t* e) { const size_t i = (size_t)(uintptr_t)lv_event_get_user_data(e); if (i < have.size() && ev.play) ev.play(have[i].name); }, LV_EVENT_CLICKED, (void*)(uintptr_t)i);
+    for (int k = 0; k < 2; k++) { auto* l = text(r, k ? &font_s : &font_m, k ? kSoft : kInk, wide - 84); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0); lv_label_set_text(l, k ? v[i].detail.c_str() : v[i].title.c_str()); }
+    trash(r, i);
+  }
+  if (v.empty()) { auto* l = text(kept, &font_m, kSoft, wide); lv_label_set_text(l, "No recordings"); }
+  if (older) {
+    auto* b = lv_button_create(kept);
+    lv_obj_set_size(b, wide, 60); lv_obj_set_style_radius(b, 14, 0); lv_obj_set_style_shadow_width(b, 0, 0); lv_obj_set_style_bg_color(b, C(kPanel), 0);
+    char o[40]; snprintf(o, sizeof o, older == 1 ? "1 older Quester note" : "%d older Quester notes", older);
+    auto* l = text(b, &font_s, kInk, wide - 32); lv_label_set_text(l, o); lv_obj_center(l);
+    lv_obj_add_event_cb(b, [](lv_event_t*) { if (ev.older) ev.older(); }, LV_EVENT_CLICKED, nullptr);
+  }
+  lv_obj_update_layout(kept);
+  lv_obj_scroll_to_y(kept, at, LV_ANIM_OFF);
+}
+static lv_obj_t* list(lv_obj_t* tile) {
+  auto* o = lv_obj_create(tile);
+  lv_obj_remove_style_all(o);
+  lv_obj_set_size(o, W, H);
+  lv_obj_set_scroll_dir(o, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(o, 10, 0);
+  lv_obj_set_style_pad_top(o, H * 17 / 100, 0);  // the first and last line must reach the wide part of a circle
+  lv_obj_set_style_pad_bottom(o, H * 26 / 100, 0);
+  return o;
+}
+lv_obj_t* build(const Events& e) {
+  ev = e; have.clear(); shown.clear(); sounding.clear(); gone();
+  scr = lv_obj_create(nullptr);
+  lv_obj_set_style_bg_color(scr, C(0), 0);
+  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+  lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  tiles = lv_tileview_create(scr);
+  lv_obj_set_size(tiles, W, H);
+  lv_obj_set_style_bg_opa(tiles, LV_OPA_TRANSP, 0);
+  lv_obj_set_scrollbar_mode(tiles, LV_SCROLLBAR_MODE_OFF);
+  tile_[Tasks] = lv_tileview_add_tile(tiles, 0, 0, LV_DIR_RIGHT);
+  tile_[Recorder] = lv_tileview_add_tile(tiles, 1, 0, LV_DIR_HOR);
+  tile_[Recordings] = lv_tileview_add_tile(tiles, 2, 0, LV_DIR_LEFT);
+  for (auto* t : tile_) lv_obj_remove_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+  items = list(tile_[Tasks]);
+  kept = list(tile_[Recordings]);
+  auto* under = box(scr);  // keeps the list from running through the dots
+  lv_obj_set_size(under, 80, 28);
+  lv_obj_set_style_radius(under, 10, 0);
+  lv_obj_set_style_bg_color(under, C(0), 0);
+  lv_obj_set_style_bg_opa(under, LV_OPA_COVER, 0);
+  lv_obj_align(under, LV_ALIGN_BOTTOM_MID, 0, -6);
+  for (int i = 0; i < 3; i++) {
+    dot[i] = box(scr);
+    lv_obj_set_size(dot[i], 8, 8);
+    lv_obj_set_style_radius(dot[i], LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(dot[i], LV_OPA_COVER, 0);
+    lv_obj_align(dot[i], LV_ALIGN_BOTTOM_MID, i * 18 - 18, -16);
+  }
+  lv_obj_add_event_cb(tiles, [](lv_event_t*) { dots(); }, LV_EVENT_VALUE_CHANGED, nullptr);
+  constexpr int kButton = W * 38 / 100, kNarrow = W * 55 / 100;  // text near the top and bottom of a circle has less room
+  auto* col = box(tile_[Recorder]);
+  lv_obj_set_size(col, W, H);
+  lv_obj_set_style_pad_ver(col, H * 11 / 100, 0);
+  lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(col, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  top = text(col, &font_s, kSoft, kNarrow);
+  big = text(col, &font_xl, kInk, W * 80 / 100);
+  btn = lv_button_create(col);
+  lv_obj_set_size(btn, kButton, kButton);
+  lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(btn, C(kRed), 0);
+  lv_obj_set_style_shadow_width(btn, 0, 0);
+  lv_obj_set_ext_click_area(btn, W / 20);
+  lv_obj_add_event_cb(btn, [](lv_event_t*) { if (ev.record) ev.record(); }, LV_EVENT_CLICKED, nullptr);
+  line = text(col, &font_m, kSoft, kNarrow);
+  icon = box(btn);  // a dot to record, a square to stop
+  lv_obj_remove_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(icon, kButton * 32 / 100, kButton * 32 / 100);
+  lv_obj_set_style_bg_color(icon, C(kInk), 0);
+  lv_obj_set_style_bg_opa(icon, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(icon, LV_RADIUS_CIRCLE, 0);
+  lv_obj_center(icon);
+  ring = lv_arc_create(tile_[Recorder]);  // the level follows the edge of the screen
+  lv_obj_set_size(ring, W - 16, H - 16);
+  lv_obj_center(ring);
+  lv_arc_set_rotation(ring, 135);
+  lv_arc_set_bg_angles(ring, 0, 270);
+  lv_arc_set_range(ring, 0, 100);
+  lv_obj_remove_style(ring, nullptr, LV_PART_KNOB);
+  lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+  for (auto part : {LV_PART_MAIN, LV_PART_INDICATOR}) lv_obj_set_style_arc_width(ring, W / 40, part);
+  lv_obj_set_style_arc_color(ring, C(kPanel), LV_PART_MAIN);
+  lv_obj_set_style_arc_color(ring, C(kRed), LV_PART_INDICATOR);
+  tasks({}, 0);
+  notes({}, 0, 0);
+  lv_obj_update_layout(scr);
+  page(Recorder, false);
+  return scr;
+}
+void show(const State& s) {
+  char b[64] = "";
+  if (s.battery >= 0) snprintf(b, sizeof b, s.charging ? "%d%% charging" : "%d%%", s.battery);
+  else if (s.usb) snprintf(b, sizeof b, "USB power");
+  put(top, b);
+  const unsigned t = s.seconds;
+  if (s.recording && t >= 3600) snprintf(b, sizeof b, "%u:%02u:%02u", t / 3600, t / 60 % 60, t % 60);
+  else if (s.recording) snprintf(b, sizeof b, "%u:%02u", t / 60, t % 60);
+  else if (s.minuteOfDay >= 0) snprintf(b, sizeof b, "%d:%02d", s.minuteOfDay / 60, s.minuteOfDay % 60);
+  else snprintf(b, sizeof b, "-:--");
+  put(big, b);
+  lv_obj_set_style_radius(icon, s.recording ? 8 : LV_RADIUS_CIRCLE, 0);
+  uint32_t c = kSoft;
+  if (s.recording) snprintf(b, sizeof b, "Recording");
+  else if (s.problem[0]) { snprintf(b, sizeof b, "%s", s.problem); c = kRed; }
+  else if (s.minuteOfDay < 0) snprintf(b, sizeof b, "Clock not set");
+  else if (s.waiting) snprintf(b, sizeof b, s.waiting == 1 ? "1 note to sync" : "%d notes to sync", s.waiting);
+  else { snprintf(b, sizeof b, "All synced"); c = kGreen; }
+  put(line, b);
+  lv_obj_set_style_text_color(line, C(c), 0);
+  lv_arc_set_value(ring, s.recording ? s.level : 0);
+}
+}  // namespace notter::face

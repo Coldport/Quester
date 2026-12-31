@@ -15,6 +15,7 @@ bool start() {
   std::string part, final;
   uint64_t room = 0;
   why = "";
+  player::stop();
   if (!notes::create(part, final, room)) { why = "Storage is full"; return false; }
   if (mic::start(part, final, room)) return true;
   why = mic::error();
@@ -34,5 +35,6 @@ bool remove(const std::string& name) {
   why = notes::erase(name) ? "" : "The note could not be deleted";
   return !why.load()[0];
 }
-const char* problem() { return why.load()[0] ? why.load() : mic::error(); }
+std::string playing() { std::lock_guard<std::mutex> g(mx); return player::playing() ? now : ""; }
+const char* problem() { return why.load()[0] ? why.load() : player::error()[0] ? player::error() : mic::error(); }
 }  // namespace notter::recorder

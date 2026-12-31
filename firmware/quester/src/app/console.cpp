@@ -127,6 +127,7 @@ static void run(char* l) {
   if (!strcmp(c, "page")) ui::go(a);
   else if (!strcmp(c, "center")) { mapview::setFollow(false); mapview::setCenter(x, y); }
   else if (!strcmp(c, "swipe")) { int p[5] = {}; sscanf(a, "%d %d %d %d %d", p, p + 1, p + 2, p + 3, p + 4); ui::testSwipe(p[0], p[1], p[2], p[3], p[4]); }
+  else if (!strcmp(c, "boot")) ui::testBoot((int)x);
   else if (!strcmp(c, "audio")) {
     namespace nt = notter;
     if (!strcmp(a, "rec")) Serial.println(nt::recorder::start() ? "started" : "refused");

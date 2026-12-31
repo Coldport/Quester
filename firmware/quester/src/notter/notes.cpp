@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <ctime>
 #include "../core/wav.h"
@@ -13,7 +14,8 @@ namespace notter::notes {
 namespace {
 using storage::Where;
 struct File { std::string name; uint32_t size; };
-constexpr time_t kClockValid = 1750000000;  // anything earlier means the clock was never set
+std::atomic<int> count{-1};
+std::atomic<uint32_t> changes{0};
 std::vector<std::string> roots() {
   std::vector<std::string> r;
   for (Where w : {Where::Sd, Where::Internal}) if (storage::total(w)) r.push_back(storage::root(w) + "/notter");
@@ -47,6 +49,13 @@ void rescue(const std::string& root) {
     }
   }
 }
+// Seconds since 1970 (UTC), or "unset" when the clock was never set, and a random part so that names never repeat.
+std::string newName(time_t t) {
+  char n[48];
+  if (t > kClockValid) snprintf(n, sizeof n, "n%010lu_%08lx", (unsigned long)t, (unsigned long)esp_random());
+  else snprintf(n, sizeof n, "unset%05lu_%08lx", (unsigned long)(millis() / 1000), (unsigned long)esp_random());
+  return n;
+}
 void prune(Where w) {  // only notes the laptop has confirmed, oldest first
   const std::string dir = storage::root(w) + "/notter/old";
   const uint64_t want = w == Where::Sd ? 200ull << 20 : 6ull << 20;
@@ -64,12 +73,8 @@ bool create(std::string& part, std::string& final, uint64_t& room) {
   room -= 1u << 20;
   const std::string root = storage::root(w) + "/notter";
   makeDirs(root);  // the card may have been changed or formatted since the start
-  // Seconds since 1970 (UTC), or "unset" when the clock was never set, and a random part so that names never repeat.
-  const time_t t = time(nullptr);
-  char n[48];
-  if (t > kClockValid) snprintf(n, sizeof n, "n%010lu_%08lx", (unsigned long)t, (unsigned long)esp_random());
-  else snprintf(n, sizeof n, "unset%05lu_%08lx", (unsigned long)(millis() / 1000), (unsigned long)esp_random());
-  final = root + "/new/" + n + ".wav"; part = root + "/new/" + n + ".part";
+  const std::string n = root + "/new/" + newName(time(nullptr));
+  final = n + ".wav"; part = n + ".part";
   return true;
 }
 std::vector<Kept> kept(size_t max) {
@@ -88,7 +93,25 @@ bool erase(const std::string& n) {
   if (!safe(n)) return false;
   bool ok = true;
   for (auto& r : roots()) for (const char* d : {"/new/", "/old/"}) { const std::string p = r + d + n; if (access(p.c_str(), F_OK) == 0 && unlink(p.c_str())) ok = false; }
+  changed();
   return ok;
 }
+bool import(const std::string& from, time_t made) {
+  for (auto& r : roots()) {
+    if (from.compare(0, r.rfind('/') + 1, r, 0, r.rfind('/') + 1)) continue;
+    makeDirs(r);
+    const bool ok = rename(from.c_str(), (r + "/new/" + newName(made) + ".wav").c_str()) == 0;
+    changed();
+    return ok;
+  }
+  return false;
+}
+std::string folder() { auto r = roots(); return r.empty() ? "" : r[0]; }
+int waiting() {
+  if (count < 0) { int n = 0; for (auto& r : roots()) n += (int)scan(r + "/new", ".wav").size(); count = n; }
+  return count;
+}
+void changed() { count = -1; changes++; }
+uint32_t version() { return changes; }
 long madeAt(const std::string& n) { long t = 0; return sscanf(n.c_str(), "n%10ld_", &t) == 1 ? t : 0; }
 }  // namespace notter::notes

@@ -17,10 +17,12 @@
 #include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
+#include "../notter/face.h"
 #include "../notter/mic.h"
 #include "../notter/notes.h"
 #include "../notter/player.h"
 #include "../notter/recorder.h"
+#include "../notter/tasks.h"
 #include "console.h"
 #include "download.h"
 #include "guide.h"
@@ -49,7 +51,7 @@ board::Power power;
 int pickFor = 0;  // whose place is being looked for: 0 none yet, 1 the start, 2 the target
 
 void showMap(); void showMenu(); void showHike(); void showTrails(); void showTrail(const storage::FileInfo& f); void showGetMaps();
-void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showVoice(); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide(); void showPlan(); void showEnd(bool first); void showSaved();
+void showSearch(); void showPlaces(bool parks); void showBuild(); void showStorage(); void showWifi(); void showLink(); void showSettings(); void showNotter(notter::face::Page p); void showSos(); void showFind(); void showNear(nearby::Kind k); void showGuide(); void showPlan(); void showEnd(bool first); void showSaved();
 void showKeyboard(const char* title, const std::string& text, bool secret, std::function<void(std::string)> ok, Fn back);
 Fn savedBack = showMap;  // the map or the Find page, whichever opened the list
 
@@ -334,9 +336,16 @@ void buildMap() {
   click(hudGuide, showGuide);
   theme::compassPointer(mapScr);
 }
+// The time, or while a voice note is recorded how long it is, in red.
+void clockOrNote(lv_obj_t* l) {
+  const bool rec = notter::mic::recording();
+  const unsigned s = notter::mic::seconds();
+  lv_label_set_text(l, rec ? fmt("%u:%02u", s / 60, s % 60).c_str() : clockText().c_str());
+  lv_obj_set_style_text_color(l, C(rec ? kRed : kCream), 0);
+}
 void updateMap() {
   Fix f = gps::last();
-  lv_label_set_text(hudTime, clockText().c_str());
+  clockOrNote(hudTime);
   lv_obj_set_style_text_color(hudGps, C(f.valid ? (f.hdop < 3 ? theme::good() : kBlaze) : kRed), 0);
   lv_obj_invalidate(hudBat);
   const int in = settings.rim ? settings.rimWidth - 4 + std::max(0, (settings.rimWidth - 38) / 2) : 0;
@@ -385,7 +394,7 @@ void showMenu() {
   lv_obj_t* s = blank();
   struct Item { const char *icon, *name; Fn f; };
   static const Item items[] = {{IC_MAP_2, "Map", showMap}, {IC_TREKKING, "Hike", showHike}, {IC_ROUTE, "Trails", showTrails}, {IC_DOWNLOAD, "Get maps", showGetMaps},
-                               {IC_PLAYER_RECORD, "Voice", showVoice}, {IC_ALERT_TRIANGLE, "SOS", showSos},
+                               {IC_PLAYER_RECORD, "Notter", [] { showNotter(notter::face::Recorder); }}, {IC_ALERT_TRIANGLE, "SOS", showSos},
                                {IC_STACK_2, "Storage", showStorage}, {IC_WIFI, "Wi-Fi", showWifi}, {IC_SETTINGS, "Settings", showSettings}};
   for (int i = 0; i < 9; i++) {
     float a = (i * 360.f / 9 - 90) * (float)M_PI / 180;
@@ -416,7 +425,7 @@ void showMenu() {
   lv_obj_t* bt = theme::battery(s);
   lv_obj_align(bt, LV_ALIGN_CENTER, 0, 88);
   pageTick = [t, bt] {
-    lv_label_set_text(t, clockText().c_str());
+    clockOrNote(t);
     lv_obj_invalidate(bt);
     lv_obj_align(t, LV_ALIGN_CENTER, 0, -88);
   };
@@ -633,67 +642,82 @@ void showHike() {
 }
 
 // ---------- saved trails ----------
-// ---------- voice notes ----------
-std::string span(uint32_t s) { return fmt("%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60)); }
-void showNote(const std::string& title, const std::string& path, std::function<bool()> erase) {
-  page("Voice note", showVoice);
-  note(title, kCream);
-  lv_obj_t* now = note("");
-  wideBtn(body, "Play", kBlaze, [path] { if (notter::player::playing()) notter::player::stop(); else notter::recorder::play(path); });
-  wideBtn(body, "Delete", kRed, [title, erase] { confirm("Delete note?", title + " will be gone for good.", "Delete", [erase] { if (!erase()) say("Could not delete it"); showVoice(); }, showVoice); });
-  pageTick = [now] { lv_label_set_text(now, notter::player::playing() ? ("Playing " + span(notter::player::seconds()) + ". Tap Play to stop.").c_str() : notter::recorder::problem()[0] ? notter::recorder::problem() : notter::player::error()); };
-}
-void showVoice() {
-  if (notter::mic::recording()) {
-    lv_obj_t* s = blank();
-    lv_obj_align(text(s, &font_m, kRed, "Recording"), LV_ALIGN_CENTER, 0, -120);
-    lv_obj_t* t = text(s, &font_xl, kCream, "0:00");
-    lv_obj_t* bar = box(s);
-    lv_obj_set_size(bar, 260, 14);
-    lv_obj_align(bar, LV_ALIGN_CENTER, 0, 20);
-    lv_obj_set_style_radius(bar, 7, 0);
-    lv_obj_set_style_bg_color(bar, C(kWood), 0);
-    lv_obj_set_style_bg_opa(bar, 255, 0);
-    lv_obj_t* fill = box(bar);
-    lv_obj_set_style_radius(fill, 7, 0);
-    lv_obj_set_style_bg_color(fill, C(kBlaze), 0);
-    lv_obj_set_style_bg_opa(fill, 255, 0);
-    lv_obj_align(roundBtn(s, 96, IC_PLAYER_STOP, kRed, kCream, [] { notter::recorder::stop(); showVoice(); }), LV_ALIGN_CENTER, 0, 110);
-    pageTick = [=] {
-      if (!notter::mic::recording()) return showVoice();
-      lv_label_set_text(t, span(notter::mic::seconds()).c_str());
-      lv_obj_align(t, LV_ALIGN_CENTER, 0, -50);
-      lv_obj_set_size(fill, std::max(14, 260 * notter::mic::level() / 100), 14);
-      lv_display_trigger_activity(nullptr);
-    };
+// ---------- Notter: tasks, recorder, recordings ----------
+namespace nt = notter;
+std::string span(uint32_t s) { return s >= 3600 ? hms(s) : fmt("%u:%02u", (unsigned)(s / 60), (unsigned)(s % 60)); }
+bool notterOpen = false;
+void showOlder();
+void drawNotter() {
+  static const char* trouble = "";
+  static uint32_t tasksSeen, notesSeen;
+  static int volume, older;
+  static std::vector<nt::notes::Kept> kept;
+  if (!notterOpen) {
+    nt::face::Events e;
+    e.record = [] { if (nt::mic::recording()) nt::recorder::stop(); else nt::recorder::start(); };
+    e.state = [](const std::string& id, char c) { trouble = nt::tasks::set(id, c) ? "" : "Task not saved"; };
+    e.play = [](const std::string& n) { const std::string p = nt::notes::path(n); if (nt::recorder::playing() == p) nt::player::stop(); else nt::recorder::play(p); };
+    e.remove = [](const std::string& n) { return nt::recorder::remove(n) ? "" : nt::recorder::problem(); };
+    e.volume = [](int step) { settings.noteVolume = (uint8_t)std::clamp(settings.noteVolume + step, 0, 100); settings.save(); nt::player::setVolume(settings.noteVolume); };
+    e.older = showOlder;
+    lv_obj_t* s = nt::face::build(e);
+    pageTick = nullptr;
     load(s);
-    pageTick();
-    return;
+    trouble = "";
+    tasksSeen = nt::tasks::rev() - 1; notesSeen = nt::notes::version() - 1; volume = -1;
+    static lv_timer_t* timer;
+    timer = lv_timer_create([](lv_timer_t*) { drawNotter(); }, 80, nullptr);
+    notterOpen = true;
+    pageLeave = [] { lv_timer_delete(timer); notterOpen = false; nt::face::gone(); kept.clear(); };
   }
-  page("Voice notes", showMenu);
-  if (notter::recorder::problem()[0]) note(notter::recorder::problem(), kRed);
-  wideBtn(body, "Record a note", kBlaze, [] {
-    if (storage::freeBytes(storage::sdReady() ? storage::Where::Sd : storage::Where::Internal) < (2u << 20)) return confirm("Storage full", "Delete a map or an old note first.", "Open storage", showStorage, showVoice);
-    notter::recorder::start();
-    showVoice();
-  });
-  const auto kept = notter::notes::kept(60);
-  for (auto& n : kept) {
-    std::string title = "Recording";
-    if (const time_t at = notter::notes::madeAt(n.name)) {
-      const time_t t = at + settings.tzMin * 60;
-      struct tm m;
-      gmtime_r(&t, &m);
-      title = fmt("%04d-%02d-%02d %02d:%02d", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday, m.tm_hour, m.tm_min);
+  nt::face::State f;
+  f.battery = power.percent; f.charging = power.charging; f.usb = power.usb;
+  f.recording = nt::mic::recording(); f.seconds = nt::mic::seconds(); f.level = nt::mic::level();
+  f.waiting = nt::notes::waiting(); f.problem = trouble[0] ? trouble : nt::recorder::problem();
+  if (const time_t t = time(nullptr); t > nt::notes::kClockValid) f.minuteOfDay = (int)((t + settings.tzMin * 60) % 86400 / 60);
+  nt::face::show(f);
+  if (const uint32_t r = nt::tasks::rev(); r != tasksSeen) { tasksSeen = r; int more = 0; const auto v = nt::tasks::list(more); nt::face::tasks(v, more); }
+  if (nt::face::page() != nt::face::Recordings) return;  // reading the card takes a moment
+  const uint32_t v = nt::notes::version();
+  if (v != notesSeen || volume != settings.noteVolume) {
+    if (v != notesSeen) { kept = nt::notes::kept(50); older = (int)storage::list("voice", ".wav").size(); }
+    notesSeen = v; volume = settings.noteVolume;
+    std::vector<nt::face::Note> l;
+    for (auto& n : kept) {
+      char b[40] = "Recording";
+      if (const time_t at = nt::notes::madeAt(n.name)) { const time_t t = at + settings.tzMin * 60; struct tm m; gmtime_r(&t, &m); strftime(b, sizeof b, "%b %e, %H:%M", &m); }
+      l.push_back({n.name, b, span(wav::seconds(n.size)) + (n.synced ? ", on laptop" : ", not synced"), n.synced});
     }
-    const std::string path = notter::notes::path(n.name);
-    sign(IC_PLAYER_PLAY, title, span(wav::seconds(n.size)) + ", " + where(path.compare(0, 4, "/sd/") ? storage::Where::Internal : storage::Where::Sd), [title, path, name = n.name] { showNote(title, path, [name] { return notter::recorder::remove(name); }); });
+    nt::face::notes(l, volume, older);
   }
-  auto v = storage::list("voice", ".wav");  // from before Notter
+  const std::string p = nt::recorder::playing(), name = p.substr(p.rfind('/') + 1);
+  std::string t;
+  for (auto& n : kept) if (n.name == name) t = "Playing " + span(nt::player::seconds()) + " of " + span(wav::seconds(n.size));
+  nt::face::playing(t.empty() ? "" : name, t.c_str());
+}
+void showNotter(nt::face::Page p) { drawNotter(); nt::face::page(p, false); drawNotter(); }
+// Voice notes from before Notter. They are not synced unless they are moved to Notter.
+void showOlderNote(const storage::FileInfo& f) {
+  page("Voice note", showOlder);
+  note(f.name, kCream);
+  lv_obj_t* now = note("");
+  wideBtn(body, "Play", kBlaze, [f] { if (nt::player::playing()) nt::player::stop(); else nt::recorder::play(f.path); });
+  wideBtn(body, "Import to Notter", kMoss, [f] {
+    struct tm m = {};
+    time_t at = 0;  // "Note 2026-12-31 153101", in local time
+    if (sscanf(f.name.c_str(), "Note %d-%d-%d %2d%2d%2d", &m.tm_year, &m.tm_mon, &m.tm_mday, &m.tm_hour, &m.tm_min, &m.tm_sec) == 6) { m.tm_year -= 1900; m.tm_mon--; at = mktime(&m) - settings.tzMin * 60; }  // the device itself runs on UTC
+    nt::player::stop();
+    if (nt::notes::import(f.path, at)) showNotter(nt::face::Recordings); else say("Could not move it");
+  });
+  wideBtn(body, "Delete", kRed, [f] { confirm("Delete note?", f.name + " will be gone for good.", "Delete", [f] { if (!storage::remove(f.path)) say("Could not delete it"); showOlder(); }, showOlder); });
+  pageTick = [now] { lv_label_set_text(now, nt::player::playing() ? ("Playing " + span(nt::player::seconds()) + ". Tap Play to stop.").c_str() : nt::recorder::problem()); };
+}
+void showOlder() {
+  page("Older notes", [] { showNotter(nt::face::Recordings); });
+  auto v = storage::list("voice", ".wav");
   if (v.size() > 60) v.resize(60);
-  if (!v.empty()) note("Older notes");
-  for (auto& f : v) sign(IC_PLAYER_PLAY, f.name, span(wav::seconds(f.size)) + ", " + where(f.where), [f] { showNote(f.name, f.path, [f] { return storage::remove(f.path); }); });
-  if (kept.empty() && v.empty()) note("Notes you record are kept here and on your SD card.");
+  for (auto& f : v) sign(IC_PLAYER_PLAY, f.name, span(wav::seconds(f.size)) + ", " + where(f.where), [f] { showOlderNote(f); });
+  if (v.empty()) note("No older notes left.");
 }
 
 // ---------- SOS ----------
@@ -1319,7 +1343,7 @@ void showKeyboard(const char* title, const std::string& init, bool secret, std::
 
 // ---------- LVGL glue and power ----------
 board::Touch touch;
-bool screenOn = true, swallow = false;
+bool screenOn = true, swallow = false, dim = false;  // dim: a voice note is being recorded and nobody touches the screen
 uint32_t lastPower = 0;
 
 uint32_t refrAt = 0, refrMs = 0, sendUs = 0, sentUs = 0;  // how long the last refresh took, and how much of it was sending
@@ -1334,6 +1358,7 @@ void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
 // held at its first position until the direction is clear, so the map does not pan and taps still work.
 enum class Edge { None, Bottom, Top };
 enum class Swipe { None, Menu, Off, Saver } swipe = Swipe::None;
+uint32_t bootUntil = 0;  // USB console test
 bool waitLift = false;  // after switching off, ignore the finger that did it
 struct { int16_t x0, y0, x1, y1; uint32_t at; int hold; bool on; } demo;  // USB console test
 
@@ -1365,6 +1390,7 @@ void readCb(lv_indev_t* dev, lv_indev_data_t* d) {
   if (down) ups = 0;
   else if (pulled && ++ups < 3) down = true;
   constexpr int kZone = 80, kTravel = 90;
+  if (down && dim) { swallow = true; lv_display_trigger_activity(nullptr); }  // this touch only lights the screen up
   if (down && !was) { x0 = x; y0 = y; edge = swallow ? Edge::None : y >= board::kH - kZone ? Edge::Bottom : y < kZone ? Edge::Top : Edge::None; }
   was = down;
   if (edge != Edge::None) {
@@ -1404,7 +1430,7 @@ void sleepNow() {
   mapview::center(la, lo);
   settings.lat = la; settings.lon = lo; settings.zoom = (uint8_t)mapview::zoom();
   settings.save();
-  screenOn = false;
+  screenOn = dim = false;
   waitLift = true;
   board::setPanelOn(false);
   compass::setActive(false);
@@ -1478,13 +1504,25 @@ bool begin() {
 
 void loop() {
   static uint32_t lastTick = 0, lastKeys = 0;
-  static bool pw = false, bt = false;
+  static bool pw = false, bt = false, held = false;
+  static uint32_t since = 0;
   uint32_t now = millis();
   if (now - lastKeys > 60) {
     lastKeys = now;
-    bool p = board::powerKey(), b = board::bootKey();
+    bool p = board::powerKey(), b = board::bootKey() || (int32_t)(bootUntil - now) > 0;
     if (p && !pw) { if (screenOn) sleepNow(); else wake(); }
-    if (b && !bt) { if (!screenOn) wake(); else showMap(); }
+    // BOOT: pressed shortly it opens the map, or only wakes the screen. Held it starts or stops a voice note, but never ends an SOS or an update.
+    if (b && !bt) { since = now; held = !screenOn; if (held) { wake(); since = now; } }
+    if (b && bt && since && now - since > 550) {
+      since = 0; held = true;
+      if (!sosTimer && ota::percent() < 0) {
+        const bool rec = notter::mic::recording();
+        showNotter(notter::face::Recorder);
+        if (rec) notter::recorder::stop(); else notter::recorder::start();
+        lv_display_trigger_activity(nullptr);
+      }
+    }
+    if (!b && bt && !held) showMap();
     pw = p; bt = b;
     if (!screenOn && settings.tapWake && pollTouch()) { if (!touch.count) waitLift = false; else if (!waitLift) wake(); }
   }
@@ -1588,7 +1626,10 @@ void loop() {
     else { settings.save(); showMenu(); }
   }
   const uint32_t limit = settings.saver ? (settings.sleepSec ? std::min<uint32_t>(settings.sleepSec, 15) : 15) : settings.sleepSec;
-  if (limit && lv_display_get_inactive_time(nullptr) > limit * 1000u && !download::busy()) sleepNow();
+  const uint32_t idle = lv_display_get_inactive_time(nullptr);
+  const bool noting = notter::mic::recording();  // the screen stays on, dimmed, so that a recording is not forgotten
+  if (dim != (noting && idle > 10000)) { dim = !dim; board::setBrightness(dim ? 12 : bright()); }
+  if (limit && idle > limit * 1000u && !noting && !download::busy()) sleepNow();
   if (rx < 0)   delay(std::min<uint32_t>(std::max<uint32_t>(wait, 1), 8));
 }
 
@@ -1596,13 +1637,14 @@ void setTheme(int id) { themeWanted = id; }
 void setRim(bool on, int width) { if (width) settings.rimWidth = (uint8_t)std::min(std::max(width, theme::kRimMin), theme::kRimMax); if (settings.rim != on || width) { settings.rim = on; settings.save(); rebuildMap(); } }
 void setLayers(int hide, bool contours, bool relief) { layersWanted = (hide & 0xFFFF) | contours << 16 | relief << 17; }
 void testSwipe(int x0, int y0, int x1, int y1, int holdMs) { demo = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, millis(), holdMs, true}; }
+void testBoot(int ms) { bootUntil = millis() + ms; }
 bool awake() { return screenOn; }
 void savePlace() { keepHere(); }
 void refresh(uint32_t& ms, uint32_t& sendMs) { ms = refrMs; sendMs = sentUs / 1000; }
 
 void go(const std::string& p) {
   wake();
-  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "audio") showAudio(); else if (p == "saved") { savedBack = showMap; showSaved(); } else if (p.compare(0, 5, "place") == 0) showPlace(atoi(p.c_str() + 5)); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "voice") showVoice(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
+  if (p == "map") showMap(); else if (p == "menu") showMenu(); else if (p == "find") showFind(); else if (p == "guide") showGuide(); else if (p == "plan") showPlan(); else if (p == "audio") showAudio(); else if (p == "saved") { savedBack = showMap; showSaved(); } else if (p.compare(0, 5, "place") == 0) showPlace(atoi(p.c_str() + 5)); else if (p == "end") showEnd(false); else if (p == "follow") { auto r = storage::list("routes", ".gpx"); if (!r.empty() && guide::follow(r[0].path)) showMap(); } else if (p.compare(0, 4, "near") == 0) { auto k = (nearby::Kind)(atoi(p.c_str() + 4) % nearby::Count); guide::search(k); showNear(k); } else if (p == "hike") showHike(); else if (p == "trails") showTrails(); else if (p == "notter") showNotter(notter::face::Recorder); else if (p == "tasks") showNotter(notter::face::Tasks); else if (p == "notes") showNotter(notter::face::Recordings); else if (p == "older") showOlder(); else if (p == "sos") showSos(); else if (p == "signal") showSosSignal(false);
   else if (p == "get") showGetMaps(); else if (p == "storage") showStorage(); else if (p == "wifi") showWifi(); else if (p == "link") showLink();
   else if (p == "compass") showCompass(); else if (p == "compasscal") showCompassCal(); else if (p == "compassoffset") showCompassOffset();
   else if (p == "settings") showSettings(); else if (p == "search") showSearch(); else if (p == "build") showBuild();

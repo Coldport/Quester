@@ -11,6 +11,7 @@
 #include "../core/wav.h"
 #include "../hal/codec.h"
 #include "../hal/storage.h"
+#include "notes.h"
 namespace notter::mic {
 namespace {
 constexpr size_t kRing = 256 * 1024, kChunk = 8192;  // 8 s: longer than any pause of a slow card
@@ -84,6 +85,7 @@ void save() {
   if (f >= 0) { closed = sync(); closed = close(f) == 0 && closed; }
   if (bytes < wav::kRate) unlink(part.c_str());  // under half a second
   else if (rename(part.c_str(), final.c_str()) || !closed) why = "The file could not be saved";
+  notes::changed();
 }
 void fileTask(void*) { save(); on = false; vTaskDelete(nullptr); }
 // For the SOS signal, which cannot wait for the card: the microphone stops now, the file is finished behind it.

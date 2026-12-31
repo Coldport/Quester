@@ -17,7 +17,8 @@ constexpr size_t kN = 512;
 std::atomic<bool> on{false}, quit{false};
 std::atomic<uint32_t> played{0};
 std::atomic<const char*> why{""};
-int file = -1, vol = 0;
+std::atomic<int> vol{0};
+int file = -1;
 uint32_t size = 0;
 uint8_t levelOf(int v) { return v <= 0 ? 0 : (uint8_t)(110 + std::min(v, 100)); }  // with the gain below, the speaker distorts above this
 int loudest(int16_t* b) {  // from pieces all over the recording
@@ -35,11 +36,13 @@ void run() {
   i2s.setPins(codec::kBclk, codec::kWs, codec::kDout, codec::kDin, codec::kMclk);
   if (!i2s.begin(I2S_MODE_STD, wav::kRate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) { why = "Sound hardware is busy"; return; }
   const float gain = std::min(8.f, 26000.f / loudest(mono));
-  if (!codec::speakerOn(levelOf(vol))) why = "The speaker did not answer";
+  int now = vol;
+  if (!codec::speakerOn(levelOf(now))) why = "The speaker did not answer";
   else {
     pinMode(codec::kAmp, OUTPUT);
     digitalWrite(codec::kAmp, HIGH);
     for (uint32_t at = wav::kHeader; !quit && at + 1 < size;) {
+      if (vol != now) { now = vol; codec::speakerLevel(levelOf(now)); }
       const uint32_t n = std::min<uint32_t>(sizeof mono, (size - at) & ~1u);
       if (!storage::readAt(file, at, mono, n)) { why = "The note could not be read"; break; }
       for (uint32_t i = 0; i < n / 2; i++) both[i * 2] = both[i * 2 + 1] = (int16_t)std::clamp(mono[i] * gain, -32000.f, 32000.f);
@@ -72,7 +75,8 @@ bool play(const std::string& path, int volume) {
   size = st.st_size; vol = volume; played = 0; quit = false; on = true;
   return xTaskCreatePinnedToCore(task, "play", 8192, nullptr, 8, nullptr, 0) == pdPASS || fail("Out of memory");
 }
-void stop() { quit = true; for (int i = 0; i < 300 && on; i++) delay(10); }
+void setVolume(int v) { vol = v; }
+void stop() { quit = true; for (int i = 0; i < 300 && on; i++) delay(10); why = ""; }
 bool playing() { return on; }
 uint32_t seconds() { return played / wav::kRate; }
 const char* error() { return why; }
