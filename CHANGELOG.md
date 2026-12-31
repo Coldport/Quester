@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.0
+
+- Notter is part of Quester: voice notes, tasks and an assistant, under Notter on the main screen. It works together with the separate Notter app on a Mac.
+- Hold BOOT for half a second to record a voice note from any screen except SOS, also with the screen off. Hold it again to stop. Notes stay on the device until they are synced or deleted.
+- Tasks from the Notter app can be read and ticked off on the device.
+- Notes and tasks sync with the Notter app over USB, or encrypted over Wi-Fi after setting it up once by cable. While Quester's Wi-Fi is off, Notter turns it on only for a short time to sync, and never in power saving unless the assistant is open.
+- Assistant: ask something out loud and hear the answer. The Mac does the work, so the Notter app has to be open and connected. Each of the ten themes has its own animation for it.
+- Several recordings can be selected and deleted at once.
+- Voice notes from earlier versions stay where they are and can still be played, under Older notes. Import to Notter moves one over so that it syncs.
+- The screens use less of the scarce internal memory, so the device no longer restarts when it runs out of it with Wi-Fi on.
+- Sound works again after a recording or playback that could not start.
+
+Known limits
+
+- Notes and the assistant need a version of the Notter app that supports Quester. Notter 0.0.5 does not.
+- Only one app can use the cable at a time: quit Quester's app before syncing with Notter over USB, and the other way round.
+
 ## 1.4.1
 
 - The rim is a real compass in every theme: its arrow and N always point to true north, and the top of the screen is where the device points. The position dot no longer turns with the compass; while you move it still points the way you are travelling.
