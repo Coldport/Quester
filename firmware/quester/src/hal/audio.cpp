@@ -1,14 +1,12 @@
 #include "audio.h"
 #include <Arduino.h>
-#include <ESP_I2S.h>
-#include <driver/i2s_std.h>
 #include <esp_heap_caps.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include "../core/chime.h"
 #include "../core/sound.h"
-#include "codec.h"
+#include "i2s.h"
 namespace audio {
 namespace {
 constexpr int kRate = 16000;
@@ -25,9 +23,8 @@ void finished(sound::User u) { sound::drop(u); st = State::Idle; vTaskDelete(nul
 void sos() {
   constexpr size_t kN = 512;
   int16_t both[kN * 2];
-  I2SClass i2s;
-  i2s.setPins(codec::kBclk, codec::kWs, codec::kDout, codec::kDin, codec::kMclk);
-  if (!i2s.begin(I2S_MODE_STD, kRate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) { why = "Sound hardware is busy"; return; }
+  codec::Wires i2s;
+  if (!i2s.speaker(4)) { why = "Sound hardware is busy"; return; }
   if (!codec::speakerOn(outLevel)) why = "The speaker did not answer";
   else {
     pinMode(codec::kAmp, OUTPUT);
@@ -39,7 +36,7 @@ void sos() {
         if (phase > 2 * (float)M_PI) phase -= 2 * (float)M_PI;
         both[i * 2] = both[i * 2 + 1] = morseOn() ? (int16_t)(30000 * sinf(phase)) : 0;
       }
-      i2s.write((uint8_t*)both, sizeof both);
+      if (!i2s.write(both, sizeof both)) { why = "The speaker stopped"; break; }
     }
     digitalWrite(codec::kAmp, LOW);
   }

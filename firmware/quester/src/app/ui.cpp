@@ -18,6 +18,7 @@
 #include "../hal/gps.h"
 #include "../hal/storage.h"
 #include "../notter/face.h"
+#include "../notter/link.h"
 #include "../notter/mic.h"
 #include "../notter/notes.h"
 #include "../notter/player.h"
@@ -657,7 +658,7 @@ void drawNotter() {
     e.record = [] { if (nt::mic::recording()) nt::recorder::stop(); else nt::recorder::start(); };
     e.state = [](const std::string& id, char c) { trouble = nt::tasks::set(id, c) ? "" : "Task not saved"; };
     e.play = [](const std::string& n) { const std::string p = nt::notes::path(n); if (nt::recorder::playing() == p) nt::player::stop(); else nt::recorder::play(p); };
-    e.remove = [](const std::string& n) { return nt::recorder::remove(n) ? "" : nt::recorder::problem(); };
+    e.remove = [](const std::string& n) { return nt::recorder::remove(n, true); };
     e.volume = [](int step) { settings.noteVolume = (uint8_t)std::clamp(settings.noteVolume + step, 0, 100); settings.save(); nt::player::setVolume(settings.noteVolume); };
     e.older = showOlder;
     lv_obj_t* s = nt::face::build(e);
@@ -673,7 +674,7 @@ void drawNotter() {
   nt::face::State f;
   f.battery = power.percent; f.charging = power.charging; f.usb = power.usb;
   f.recording = nt::mic::recording(); f.seconds = nt::mic::seconds(); f.level = nt::mic::level();
-  f.waiting = nt::notes::waiting(); f.problem = trouble[0] ? trouble : nt::recorder::problem();
+  f.waiting = nt::notes::waiting(); f.sending = nt::link::sending(); f.problem = trouble[0] ? trouble : nt::recorder::problem();
   if (const time_t t = time(nullptr); t > nt::notes::kClockValid) f.minuteOfDay = (int)((t + settings.tzMin * 60) % 86400 / 60);
   nt::face::show(f);
   if (const uint32_t r = nt::tasks::rev(); r != tasksSeen) { tasksSeen = r; int more = 0; const auto v = nt::tasks::list(more); nt::face::tasks(v, more); }

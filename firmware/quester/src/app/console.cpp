@@ -13,6 +13,7 @@
 #include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
+#include "../notter/link.h"
 #include "../notter/mic.h"
 #include "../notter/notes.h"
 #include "../notter/player.h"
@@ -243,6 +244,13 @@ static void run(char* l) {
       Serial.println();
     }
   }
+  else if (!strcmp(c, "stacks")) {  // least stack each task ever had left, and what sound and Wi-Fi can still get
+    const UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    std::vector<TaskStatus_t> v(n);
+    const UBaseType_t k = uxTaskGetSystemState(v.data(), n, nullptr);
+    for (UBaseType_t i = 0; i < k; i++) Serial.printf("stack %s %lu\n", v[i].pcTaskName, (unsigned long)v[i].usStackHighWaterMark);
+    Serial.printf("dma free=%u min=%u largest=%u\n", heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  }
   else if (!strcmp(c, "stat")) {
     auto f = gps::last(); auto h = gps::health(); auto p = download::progress(); auto m = mapview::perf(); auto w = board::readPower();
     { auto h = gps::health(); Serial.printf("gpsbus len=%lu wakes=%lu/%lu resets=%lu wait=%lu fail ask=%lu len=%lu req=%lu read=%lu\n", (unsigned long)h.lastLen, (unsigned long)h.wakesOk, (unsigned long)h.wakes, (unsigned long)h.resets, (unsigned long)h.maxWait, (unsigned long)h.stage[0], (unsigned long)h.stage[1], (unsigned long)h.stage[2], (unsigned long)h.stage[3]); }
@@ -260,12 +268,20 @@ static void run(char* l) {
 }
 int receiving() { return rx.on ? (int)(100 - (uint64_t)rx.left * 100 / std::max<uint32_t>(rx.size, 1)) : -1; }
 void loop() {
-  static char b[256];
+  static char b[512];
   if (rx.on) return receive();
+  notter::link::loop();
+  if (notter::link::busy()) return;  // the port belongs to a command from the Notter app
   static int n = 0;
   while (Serial.available()) {
     char c = (char)Serial.read();
-    if (c == '\n' || c == '\r') { b[n] = 0; if (n) run(b); n = 0; if (rx.on) return; }
+    if (c == '\n' || c == '\r') {
+      b[n] = 0;
+      const bool any = n; n = 0;
+      if (!strncmp(b, "notter ", 7)) { if (notter::link::run(b + 7)) return; Serial.println("ERR Out of memory"); }
+      else if (any) run(b);
+      if (rx.on) return;
+    }
     else if (n < (int)sizeof b - 1) b[n++] = c;
   }
 }

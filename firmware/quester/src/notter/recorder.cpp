@@ -29,11 +29,14 @@ bool play(const std::string& path) {
   why = player::error();
   return ok;
 }
-bool remove(const std::string& name) {
+std::string remove(const std::string& name, bool evenUnsynced) {
   std::lock_guard<std::mutex> g(mx);
   if (player::playing() && now == notes::path(name)) player::stop();
-  why = notes::erase(name) ? "" : "The note could not be deleted";
-  return !why.load()[0];
+  switch (notes::erase(name, evenUnsynced)) {
+    case notes::Erase::Gone: return "";
+    case notes::Erase::Sending: return "It is being sent. Try again in a moment.";
+    default: return "Could not delete it";
+  }
 }
 std::string playing() { std::lock_guard<std::mutex> g(mx); return player::playing() ? now : ""; }
 const char* problem() { return why.load()[0] ? why.load() : player::error()[0] ? player::error() : mic::error(); }

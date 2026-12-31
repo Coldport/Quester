@@ -12,7 +12,13 @@ void begin();                 // after storage::begin(); rescues a recording cut
 bool create(std::string& part, std::string& final, uint64_t& room);  // paths for a new note; false when full
 std::vector<Kept> kept(size_t max);                     // everything still on the device, newest first
 std::string path(const std::string& name);              // of a note, synced or not, or ""
-bool erase(const std::string& name);                    // true also when there was none. Use recorder::remove(), which stops playback first
+enum class Erase { Gone, Sending, Failed };
+Erase erase(const std::string& name, bool evenUnsynced);  // Gone also when there was none. Use recorder::remove(), which stops playback first
+struct Hold { explicit Hold(const std::string& name); ~Hold(); };  // while it lives, this note cannot be erased
+struct Fresh { std::string name; uint32_t size; };
+std::vector<Fresh> unsynced();                          // not on the laptop yet, oldest first
+std::string find(const std::string& name);              // path of one of those, or ""
+bool confirm(const std::string& name, uint32_t size);   // the laptop has it
 std::string folder();         // where Notter keeps its files, or ""
 int waiting();                // how many are not on the laptop yet; remembered until changed()
 void changed();               // a note was added

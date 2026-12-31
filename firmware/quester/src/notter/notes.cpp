@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstring>
 #include <ctime>
+#include <mutex>
 #include "../core/wav.h"
 #include "../hal/storage.h"
 namespace notter::notes {
@@ -89,10 +90,41 @@ std::string path(const std::string& n) {
   for (auto& r : roots()) for (const char* d : {"/new/", "/old/"}) if (access((r + d + n).c_str(), F_OK) == 0) return r + d + n;
   return "";
 }
-bool erase(const std::string& n) {
-  if (!safe(n)) return false;
+static std::mutex filesMx;  // the screen and the cable
+static std::string held;
+Hold::Hold(const std::string& n) { std::lock_guard<std::mutex> g(filesMx); held = n; }
+Hold::~Hold() { std::lock_guard<std::mutex> g(filesMx); held.clear(); }
+Erase erase(const std::string& n, bool evenUnsynced) {
+  if (!safe(n)) return Erase::Failed;
+  std::lock_guard<std::mutex> g(filesMx);
+  if (held == n) return Erase::Sending;
   bool ok = true;
-  for (auto& r : roots()) for (const char* d : {"/new/", "/old/"}) { const std::string p = r + d + n; if (access(p.c_str(), F_OK) == 0 && unlink(p.c_str())) ok = false; }
+  for (auto& r : roots()) for (const char* d : {"/new/", "/old/"}) {
+    const std::string p = r + d + n;
+    if ((d[1] == 'o' || evenUnsynced) && access(p.c_str(), F_OK) == 0 && unlink(p.c_str())) ok = false;
+  }
+  changed();
+  return ok ? Erase::Gone : Erase::Failed;
+}
+std::vector<Fresh> unsynced() {
+  std::vector<Fresh> v;
+  for (auto& r : roots()) for (auto& n : scan(r + "/new", ".wav")) if (safe(n.name)) v.push_back({n.name, n.size});
+  return v;
+}
+std::string find(const std::string& n) {
+  if (safe(n)) for (auto& r : roots()) if (access((r + "/new/" + n).c_str(), F_OK) == 0) return r + "/new/" + n;
+  return "";
+}
+bool confirm(const std::string& n, uint32_t size) {
+  std::lock_guard<std::mutex> g(filesMx);
+  const std::string p = find(n);
+  struct stat st;
+  if (p.empty() || stat(p.c_str(), &st) || (uint32_t)st.st_size != size) return false;
+  std::string to = p;
+  to.replace(to.rfind("/new/"), 5, "/old/");
+  mkdir(to.substr(0, to.rfind('/')).c_str(), 0775);
+  unlink(to.c_str());
+  const bool ok = rename(p.c_str(), to.c_str()) == 0;
   changed();
   return ok;
 }

@@ -1,6 +1,5 @@
 #include "player.h"
 #include <Arduino.h>
-#include <ESP_I2S.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -9,7 +8,7 @@
 #include <cstring>
 #include "../core/sound.h"
 #include "../core/wav.h"
-#include "../hal/codec.h"
+#include "../hal/i2s.h"
 #include "../hal/storage.h"
 namespace notter::player {
 namespace {
@@ -32,9 +31,8 @@ int loudest(int16_t* b) {  // from pieces all over the recording
 }
 void run() {
   int16_t mono[kN], both[kN * 2];
-  I2SClass i2s;
-  i2s.setPins(codec::kBclk, codec::kWs, codec::kDout, codec::kDin, codec::kMclk);
-  if (!i2s.begin(I2S_MODE_STD, wav::kRate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) { why = "Sound hardware is busy"; return; }
+  codec::Wires i2s;
+  if (!i2s.speaker()) { why = "Sound hardware is busy"; return; }
   const float gain = std::min(8.f, 26000.f / loudest(mono));
   int now = vol;
   if (!codec::speakerOn(levelOf(now))) why = "The speaker did not answer";
@@ -46,11 +44,11 @@ void run() {
       const uint32_t n = std::min<uint32_t>(sizeof mono, (size - at) & ~1u);
       if (!storage::readAt(file, at, mono, n)) { why = "The note could not be read"; break; }
       for (uint32_t i = 0; i < n / 2; i++) both[i * 2] = both[i * 2 + 1] = (int16_t)std::clamp(mono[i] * gain, -32000.f, 32000.f);
-      i2s.write((uint8_t*)both, n * 2);
+      if (!i2s.write(both, n * 2)) { why = "The speaker stopped"; break; }
       at += n; played += n / 2;
     }
     memset(both, 0, sizeof both);
-    for (int i = 0; i < 4; i++) i2s.write((uint8_t*)both, sizeof both);  // let the end be heard, and no click
+    for (int i = 0; i < 4; i++) i2s.write(both, sizeof both);  // let the end be heard, and no click
     digitalWrite(codec::kAmp, LOW);
   }
   codec::speakerOff();
@@ -73,7 +71,7 @@ bool play(const std::string& path, int volume) {
   file = open(path.c_str(), O_RDONLY);
   if (file < 0 || fstat(file, &st) || st.st_size <= (long)wav::kHeader) return fail("The note could not be opened");
   size = st.st_size; vol = volume; played = 0; quit = false; on = true;
-  return xTaskCreatePinnedToCore(task, "play", 8192, nullptr, 8, nullptr, 0) == pdPASS || fail("Out of memory");
+  return xTaskCreatePinnedToCore(task, "play", 6144, nullptr, 8, nullptr, 0) == pdPASS || fail("Out of memory");
 }
 void setVolume(int v) { vol = v; }
 void stop() { quit = true; for (int i = 0; i < 300 && on; i++) delay(10); why = ""; }

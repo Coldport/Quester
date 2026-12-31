@@ -59,13 +59,19 @@ static void files() {
   CHECK(v.size() == 3); CHECK(v[0].name == "n1770000000_dddddddd.wav"); CHECK(!v[0].synced); CHECK(v[2].synced); CHECK(notes::kept(1).size() == 1);
   CHECK(wav::seconds(v[0].size) == 2); CHECK(wav::seconds(10) == 0);
   CHECK(notes::madeAt(v[0].name) == 1770000000); CHECK(notes::madeAt("unset00005_00000000.wav") == 0);
-  CHECK(notes::path("../new/n1760000000_aaaaaaaa.wav").empty()); CHECK(notes::path("none.wav").empty()); CHECK(!notes::erase("../../x.wav"));
+  CHECK(notes::path("../new/n1760000000_aaaaaaaa.wav").empty()); CHECK(notes::path("none.wav").empty()); CHECK(notes::erase("../../x.wav", true) == notes::Erase::Failed);
   std::string part, final; uint64_t room = 0;
   CHECK(notes::create(part, final, room)); CHECK(part.find("/sd/notter/new/n") != std::string::npos); CHECK(room == cardFree - (1u << 20)); CHECK(fs::exists(old / "n1750000005_cccccccc.wav"));
   cardFree = 100u << 20;  // low: only the copy of a synced note goes
   CHECK(notes::create(part, final, room)); CHECK(!fs::exists(old / "n1750000005_cccccccc.wav")); CHECK(fs::exists(fresh / "n1760000000_aaaaaaaa.wav"));
   cardFree = 1u << 20; CHECK(!notes::create(part, final, room));
-  CHECK(notes::erase("n1760000000_aaaaaaaa.wav")); CHECK(notes::path("n1760000000_aaaaaaaa.wav").empty());
+  { const notes::Hold h("n1760000000_aaaaaaaa.wav"); CHECK(notes::erase("n1760000000_aaaaaaaa.wav", true) == notes::Erase::Sending); }
+  CHECK(notes::erase("n1760000000_aaaaaaaa.wav", false) == notes::Erase::Gone); CHECK(!notes::find("n1760000000_aaaaaaaa.wav").empty());  // the laptop may only delete what it has
+  put(fresh / "n1761000000_eeeeeeee.wav", 5000);
+  CHECK(!notes::confirm("n1761000000_eeeeeeee.wav", 4999)); CHECK(notes::unsynced().size() == 3);
+  CHECK(notes::confirm("n1761000000_eeeeeeee.wav", 5000)); CHECK(notes::find("n1761000000_eeeeeeee.wav").empty()); CHECK(fs::exists(old / "n1761000000_eeeeeeee.wav"));
+  CHECK(notes::erase("n1761000000_eeeeeeee.wav", false) == notes::Erase::Gone); CHECK(notes::path("n1761000000_eeeeeeee.wav").empty());
+  CHECK(notes::erase("n1760000000_aaaaaaaa.wav", true) == notes::Erase::Gone); CHECK(notes::path("n1760000000_aaaaaaaa.wav").empty());
   cardFree = 1ull << 30; fs::remove_all(base / "sd/notter"); CHECK(notes::create(part, final, room)); CHECK(fs::is_directory(fresh));  // a new card
   card = false; CHECK(notes::create(part, final, room)); CHECK(part.find("/int/notter/new/") != std::string::npos); CHECK(notes::kept(10).size() == 1);
 }

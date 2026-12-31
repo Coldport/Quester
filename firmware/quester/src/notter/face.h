@@ -8,7 +8,7 @@ typedef struct _lv_obj_t lv_obj_t;  // so that the task list can be tested witho
 namespace notter::face {
 enum Page { Recorder, Tasks, Recordings };
 struct State {
-  int battery = -1, minuteOfDay = -1, waiting = 0, level = 0;  // -1: unknown
+  int battery = -1, minuteOfDay = -1, sending = -1, waiting = 0, level = 0;  // -1: unknown, or not sending
   bool charging = false, usb = false, recording = false;
   uint32_t seconds = 0;
   const char* problem = "";
@@ -19,7 +19,7 @@ struct Events {
   void (*record)() = nullptr;
   void (*state)(const std::string& id, char state) = nullptr;
   void (*play)(const std::string& name) = nullptr;           // the one that plays: stop
-  const char* (*remove)(const std::string& name) = nullptr;  // "" or what went wrong
+  std::string (*remove)(const std::string& name) = nullptr;  // "" or what went wrong
   void (*volume)(int step) = nullptr;
   void (*older)() = nullptr;                                 // the notes from before Notter
 };

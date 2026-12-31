@@ -1,6 +1,5 @@
 #include "mic.h"
 #include <Arduino.h>
-#include <ESP_I2S.h>
 #include <esp_heap_caps.h>
 #include <fcntl.h>
 #include <freertos/stream_buffer.h>
@@ -9,7 +8,7 @@
 #include <atomic>
 #include "../core/sound.h"
 #include "../core/wav.h"
-#include "../hal/codec.h"
+#include "../hal/i2s.h"
 #include "../hal/storage.h"
 #include "notes.h"
 namespace notter::mic {
@@ -27,18 +26,17 @@ uint8_t *store = nullptr, *chunk = nullptr;
 
 void capture() {
   constexpr size_t kN = 256;
-  int16_t both[kN * 2], mono[kN];
-  I2SClass i2s;
-  i2s.setPins(codec::kBclk, codec::kWs, codec::kDout, codec::kDin, codec::kMclk);
-  if (!i2s.begin(I2S_MODE_STD, wav::kRate, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) { why = "Sound hardware is busy"; return; }
+  int16_t mono[kN];
+  codec::Wires i2s;
+  if (!i2s.mic()) { why = "Sound hardware is busy"; return; }
   if (!codec::micOn()) { why = "The microphone did not answer"; quit = true; }
-  for (int i = 0; i < 12 && !quit; i++) i2s.readBytes((char*)both, sizeof both);  // settling noise
+  for (int i = 0; i < 12 && !quit; i++) i2s.read(mono, sizeof mono);  // settling noise
   const uint32_t t0 = millis();
   while (!quit) {
-    const size_t n = i2s.readBytes((char*)both, sizeof both) / 4;
+    const size_t n = i2s.read(mono, sizeof mono) / 2;
     if (!n) { why = "The microphone stopped"; break; }
     int m = 0;
-    for (size_t i = 0; i < n; i++) { mono[i] = both[i * 2]; const int a = abs((int)mono[i]); m = std::max(m, a); if (a > 32000) clipped++; }
+    for (size_t i = 0; i < n; i++) { const int a = abs((int)mono[i]); m = std::max(m, a); if (a > 32000) clipped++; }
     lvl = codec::loudness(m);
     if (m > peak) peak = m;
     // Whole blocks or nothing, so samples never get out of step.
@@ -105,7 +103,7 @@ bool start(const std::string& p, const std::string& f, uint64_t max) {
   samples = dropped = clipped = ringPeak = tookMs = 0; peak = 0;
   quit = false; micDone = false; on = true;
   if (xTaskCreatePinnedToCore(fileTask, "file", 5120, nullptr, 3, nullptr, 0) != pdPASS) { on = false; micDone = true; sound::drop(sound::User::Mic); why = "Out of memory"; return false; }
-  if (xTaskCreatePinnedToCore(micTask, "mic", 6144, nullptr, 10, nullptr, 0) != pdPASS) { why = "Out of memory"; quit = true; sound::drop(sound::User::Mic); micDone = true; return false; }
+  if (xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 10, nullptr, 0) != pdPASS) { why = "Out of memory"; quit = true; sound::drop(sound::User::Mic); micDone = true; return false; }
   return true;
 }
 void stop() { quit = true; for (int i = 0; i < 1500 && on; i++) delay(10); }
