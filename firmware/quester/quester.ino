@@ -19,10 +19,11 @@
 #include "src/hal/compass.h"
 #include "src/hal/gps.h"
 #include "src/hal/storage.h"
+#include "src/notter/air.h"
 #include "src/notter/notes.h"
 #include "src/notter/tasks.h"
 
-SET_LOOP_TASK_STACK_SIZE(24 * 1024);
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);  // all pages together used 7 KB; see "stacks" in console.cpp
 
 static bool uiReady = false;
 
@@ -79,6 +80,7 @@ void loop() {
     net::loop();
     web::loop();
     api::loop();
+    notter::air::loop();
     ota::loop(uiReady);
     if (!saved && net::state() == net::State::Online && time(nullptr) > 1750000000) { board::rtcWrite(time(nullptr)); saved = 1; }
   }

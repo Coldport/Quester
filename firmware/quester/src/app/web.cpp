@@ -101,7 +101,7 @@ static esp_err_t update(httpd_req_t* r) {
 }
 void loop() {
   bool up = net::state() == net::State::Online || net::state() == net::State::Hotspot;
-  if (up && !srv) {
+  if (up && !srv && !net::borrowed()) {  // Notter alone does not need it, and it takes 10 KB of internal memory
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 10240;
     c.lru_purge_enable = true;

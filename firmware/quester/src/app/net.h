@@ -12,6 +12,11 @@ void begin();
 void setEnabled(bool on);
 void connect(const std::string& ssid, const std::string& pass);  // remembered once it succeeds
 void startHotspot();
+bool borrow();         // on for Notter only, with the networks that are saved. The user's setting stays off
+bool borrow(const std::string& ssid, const std::string& pass);
+void giveBack();       // off again, unless the user turned it on meanwhile
+bool borrowed();
+uint32_t idle();       // ms since something was last fetched
 void forget(const std::string& ssid);
 void scan();
 bool scanning();

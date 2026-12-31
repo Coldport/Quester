@@ -23,6 +23,8 @@ void Settings::load() {
   compassOffset = p.getShort("coff", 0); compassDown = p.getBool("cdown", false);
   compassSaved = p.getBytesLength("ccal") == sizeof compassCal && p.getBytes("ccal", compassCal, sizeof compassCal) == sizeof compassCal;
   pin = p.getUInt("pin", 0);
+  noteKey.assign(p.getBytesLength("nkey") == 32 ? 32 : 0, 0);
+  if (!noteKey.empty() && p.getBytes("nkey", noteKey.data(), 32) != 32) noteKey.clear();
   networks.clear();
   for (int i = 0; i < 6; i++) {
     String s = p.getString(("s" + String(i)).c_str(), "");
@@ -50,6 +52,7 @@ void Settings::save() {
   p.putShort("coff", compassOffset); p.putBool("cdown", compassDown);
   if (compassSaved) p.putBytes("ccal", compassCal, sizeof compassCal);
   p.putUInt("pin", pin);
+  if (noteKey.size() == 32) p.putBytes("nkey", noteKey.data(), 32); else if (p.isKey("nkey")) p.remove("nkey");
   for (int i = 0; i < 6; i++) {
     bool have = i < (int)networks.size();
     p.putString(("s" + String(i)).c_str(), have ? networks[i].first.c_str() : "");

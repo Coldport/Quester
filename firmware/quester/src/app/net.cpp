@@ -16,6 +16,8 @@ static State st = State::Off;
 static std::string trySsid, tryPass;
 static uint32_t tryAt = 0;
 static size_t tryIndex = 0;
+static bool lent = false;
+static volatile uint32_t used = 0;
 static bool manual = false, scanBusy = false, ntp = false;
 static std::vector<Ap> aps;
 static std::mutex mx;
@@ -34,7 +36,13 @@ void begin() {
   WiFi.setAutoReconnect(true);
   if (settings.wifiOn) setEnabled(true);
 }
+bool borrow() { if (st != State::Off || settings.networks.empty()) return false; return borrow(settings.networks[0].first, settings.networks[0].second) && !(manual = false); }
+bool borrow(const std::string& s, const std::string& p) { if (settings.wifiOn || st == State::Hotspot) return false; lent = manual = true; tryIndex = 0; attempt(s, p); return true; }
+void giveBack() { if (lent) setEnabled(false); }
+bool borrowed() { return lent; }
+uint32_t idle() { return millis() - used; }
 void setEnabled(bool on) {
+  lent = false;
   if (settings.wifiOn != on) { settings.wifiOn = on; settings.save(); }
   manual = false;
   if (!on) { WiFi.softAPdisconnect(true); WiFi.disconnect(true); WiFi.mode(WIFI_OFF); st = State::Off; return; }
@@ -44,10 +52,11 @@ void setEnabled(bool on) {
 }
 void connect(const std::string& s, const std::string& p) {
   if (!settings.wifiOn) { settings.wifiOn = true; settings.save(); }
-  manual = true;
+  manual = true; lent = false;
   attempt(s, p);
 }
 void startHotspot() {
+  lent = false;
   settings.wifiOn = true;
   WiFi.disconnect();
   WiFi.mode(WIFI_AP_STA);
@@ -170,6 +179,7 @@ bool Https::once(const std::string& url, uint64_t off, uint32_t len, std::vector
 }
 
 bool Https::get(const std::string& url, uint64_t off, uint32_t len, std::vector<uint8_t>& out, size_t maxLen) {
+  used = millis();
   for (int t = 0; t < 7; t++) {
     if (cancel && *cancel) return false;
     if (st == State::Online && once(url, off, len, out, maxLen)) return true;

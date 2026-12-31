@@ -327,6 +327,9 @@ lv_obj_t* build(const Events& e) {
   lv_obj_set_ext_click_area(btn, W / 20);
   lv_obj_add_event_cb(btn, [](lv_event_t*) { if (ev.record) ev.record(); }, LV_EVENT_CLICKED, nullptr);
   line = text(col, &font_m, kSoft, kNarrow);
+  lv_obj_add_flag(line, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ext_click_area(line, W / 20);
+  lv_obj_add_event_cb(line, [](lv_event_t*) { if (ev.sync) ev.sync(); }, LV_EVENT_CLICKED, nullptr);
   icon = box(btn);  // a dot to record, a square to stop
   lv_obj_remove_flag(icon, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(icon, kButton * 32 / 100, kButton * 32 / 100);
@@ -367,6 +370,7 @@ void show(const State& s) {
   if (s.recording) snprintf(b, sizeof b, "Recording");
   else if (s.sending >= 0) snprintf(b, sizeof b, "Sending %d%%", s.sending);
   else if (s.problem[0]) { snprintf(b, sizeof b, "%s", s.problem); c = kRed; }
+  else if (s.wifi[0]) snprintf(b, sizeof b, "%s", s.wifi);
   else if (s.minuteOfDay < 0) snprintf(b, sizeof b, "Clock not set");
   else if (s.waiting) snprintf(b, sizeof b, s.waiting == 1 ? "1 note to sync" : "%d notes to sync", s.waiting);
   else { snprintf(b, sizeof b, "All synced"); c = kGreen; }
