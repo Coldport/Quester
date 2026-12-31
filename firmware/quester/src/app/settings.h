@@ -27,6 +27,7 @@ struct Settings {
   uint8_t compassCal[22] = {};
   uint32_t pin = 0;           // access code for the laptop app
   std::vector<std::pair<std::string, std::string>> networks;
+  std::string voice = "af_heart";  // of the assistant, see notter/voices.h
   std::string noteKey;  // 32 bytes shared with the Notter app, for syncing over Wi-Fi. Empty: not set up
   void load();
   void save();

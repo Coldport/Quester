@@ -14,6 +14,7 @@
 #include "mic.h"
 #include "notes.h"
 #include "secure.h"
+#include "talk.h"
 #include "tasks.h"
 namespace notter::air {
 namespace {
@@ -62,12 +63,14 @@ void loop() {
   const auto s = net::state();
   if (borrowed && !net::borrowed()) { borrowed = false; if (s == net::State::Off) { declined = true; wide = false; } }  // the user turned it off, or on for good
   if (s == net::State::Online) failed = false;
-  const bool want = paired() && !saving && !settings.saver && !declined && !link::cabled() && (plugged || (wide && !hiking));
+  const bool want = paired() && !saving && !declined && !link::cabled() && (talk::on() || (!settings.saver && (plugged || (wide && !hiking))));
   if (want && s == net::State::Off && !settings.networks.empty() && (!tried || now - tried > kAgain)) { tried = now; failed = false; name = settings.networks[0].first; borrowed = net::borrow(); }
   else if (borrowed && s == net::State::Failed) { failed = true; tried = now; borrowed = false; net::giveBack(); }
   // A recording needs the memory that Wi-Fi takes, so it does not wait for anything but a download.
   else if (borrowed && !want && !download::busy() && (saving || (!link::serving() && net::idle() > 20000 && now - tried > 30000))) { borrowed = false; net::giveBack(); }
   if (!paired() || saving || net::state() != net::State::Online) { if (ls >= 0) shut(); return; }
+  static bool quick = false;
+  if (talk::on() != quick) { quick = talk::on(); WiFi.setSleep(!quick); }  // answers come faster, at some cost to the battery
   static uint32_t ip = 0;
   if (const uint32_t i = WiFi.localIP(); i != ip) { ip = i; if (ls >= 0) shut(); }
   if (ls < 0 && !listen()) return;

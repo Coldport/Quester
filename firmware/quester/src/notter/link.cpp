@@ -25,6 +25,7 @@
 #include "player.h"
 #include "recorder.h"
 #include "secure.h"
+#include "talk.h"
 #include "tasks.h"
 namespace notter::link {
 namespace {
@@ -191,24 +192,60 @@ void get(const char* a) {
   say("\n");
   ok(at == size, "The card could not be read");
 }
-// "settasks <bytes> <crc32> <rev>", then the list in blocks that are each answered with "+".
-void setTasks(const char* a) {
-  unsigned long n = 0, want = 0, rev = 0;
-  if (sscanf(a, "%lu %lu %lu", &n, &want, &rev) != 3 || n > 48000) return ok(false, "Bad request");
-  std::string s(n, 0);
+// Takes n bytes in blocks that are each answered with "+". Answers itself when something is wrong.
+bool receive(std::string& s, size_t n, uint32_t crc) {
+  s.assign(n, 0);
   say("+\n"); flush();
   uint32_t t = millis();
   for (size_t k = 0; k < n;) {
     const int c = port->read();
-    if (c < 0) { if (port->stop() || millis() - t > 3000) return ok(false, "Timed out"); delay(1); continue; }
+    if (c < 0) { if (port->stop() || millis() - t > 3000) { ok(false, "Timed out"); return false; } delay(1); continue; }
     s[k++] = (char)c; t = millis();
     if (k % port->block() == 0 || k == n) { say("+\n"); flush(); }
   }
-  if (esp_rom_crc32_le(0, (const uint8_t*)s.data(), n) != want) return ok(false, "Damaged");
-  ok(tasks::replace(s, want, rev), "Changed on the device");
+  if (esp_rom_crc32_le(0, (const uint8_t*)s.data(), n) == crc) return true;
+  ok(false, "Damaged");
+  return false;
+}
+// "settasks <bytes> <crc32> <rev>", then the list
+void setTasks(const char* a) {
+  unsigned long n = 0, want = 0, rev = 0;
+  std::string s;
+  if (sscanf(a, "%lu %lu %lu", &n, &want, &rev) != 3 || n > 48000) return ok(false, "Bad request");
+  if (receive(s, n, want)) ok(tasks::replace(s, want, rev), "Changed on the device");
+}
+// "say <id> <bytes> <crc32>", then speech, or "words" and text for the screen
+void fromLaptop(const char* a, bool speech) {
+  unsigned long id = 0, n = 0, want = 0;
+  std::string s;
+  if (sscanf(a, "%lu %lu %lu", &id, &n, &want) != 3 || n > (speech ? 32768 : 4000)) return ok(false, "Bad request");
+  if (!receive(s, n, want)) return;
+  if (!speech) talk::setWords(id, s);
+  ok(!speech || talk::say(id, s.data(), n), "Interrupted");
+}
+void heard(const char* a) {  // like get
+  size_t size = 0;
+  const auto pcm = talk::audio(strtoul(a, nullptr, 10), size);
+  if (!pcm) return ok(false, "No such question");
+  say("FILE " + std::to_string(size) + "\n");
+  flush();
+  auto* p = (const uint8_t*)pcm.get();
+  uint32_t crc = 0;
+  for (size_t at = 0; at < size;) {
+    const size_t k = std::min(kBlock, size - at);
+    crc = esp_rom_crc32_le(crc, p + at, k);
+    uint8_t c[4]; memcpy(c, &crc, 4);
+    if (port->stop() || !port->fast(p + at, k) || !port->fast(c, 4)) return flush();
+    at += k;
+    delay(1);
+  }
+  flush();
+  say("\n");
+  ok(true);
 }
 std::string quoted(const std::string& s) { std::string o = "\""; for (unsigned char c : s) { if (c == '"' || c == '\\') o += '\\'; if (c >= 32) o += (char)c; } return o + "\""; }
 void info() {
+  talk::seen();
   std::string net, known, state;
   if (!onMain([&] { known = settings.networks.empty() ? "" : settings.networks[0].first; if (air::paired()) net = air::network(); state = air::state(); })) return ok(false, "Busy");
   const auto p = board::readPower();
@@ -217,9 +254,9 @@ void info() {
   char b[700];
   // "host" tells the Mac app that this is not a Notter device: it must not offer its own firmware.
   snprintf(b, sizeof b, "{\"app\":\"notter\",\"host\":\"quester\",\"protocol\":3,\"fw\":\"%s\",\"board\":\"1.75\",\"id\":\"%012llx\",\"battery\":%d,\"charging\":%d,\"time\":%lld,\"tz\":%d,\"card\":%d,\"free\":%llu,\"recording\":%d,\"waiting\":%d,"
-                        "\"tasks\":{\"changed\":%d,\"crc\":%lu},\"talk\":0,\"near\":0,\"volume\":%d,\"last\":{\"samples\":%lu,\"dropped\":%lu,\"clipped\":%lu,\"ms\":%lu,\"peak\":%d,\"ring\":%lu,\"error\":\"%s\"},",
+                        "\"tasks\":{\"changed\":%d,\"crc\":%lu},\"talk\":%d,\"near\":%d,\"volume\":%d,\"last\":{\"samples\":%lu,\"dropped\":%lu,\"clipped\":%lu,\"ms\":%lu,\"peak\":%d,\"ring\":%lu,\"error\":\"%s\"},",
            ota::version(), ESP.getEfuseMac(), p.percent, (int)p.charging, (long long)time(nullptr), settings.tzMin, (int)card, storage::freeBytes(card ? storage::Where::Sd : storage::Where::Internal), (int)mic::saving(), notes::waiting(),
-           tasks::changed(), (unsigned long)tasks::crc(), (int)settings.noteVolume, (unsigned long)s.samples, (unsigned long)s.dropped, (unsigned long)s.clipped, (unsigned long)s.ms, s.peak, (unsigned long)s.ringPeak, mic::error());
+           tasks::changed(), (unsigned long)tasks::crc(), (int)talk::busy(), (int)talk::on(), (int)settings.noteVolume, (unsigned long)s.samples, (unsigned long)s.dropped, (unsigned long)s.clipped, (unsigned long)s.ms, s.peak, (unsigned long)s.ringPeak, mic::error());
   say(b);
   // known: a network Quester can already join, so that nobody has to type it again.
   say("\"wifi\":{\"name\":" + quoted(net) + ",\"state\":\"" + state + "\",\"known\":" + quoted(known) + "}}\n");
@@ -272,7 +309,12 @@ void command(const std::string& line) {
     if (v < 10 || v > 100) return ok(false, "Bad volume");
     ok(onMain([=] { settings.noteVolume = (uint8_t)v; settings.save(); player::setVolume(v); }), "Busy");
   }
-  else if (c == "talk") { say("{\"id\":0,\"state\":\"off\",\"bytes\":0,\"room\":0}\n"); ok(true); }
+  else if (c == "talk") { say(talk::json()); ok(true); }
+  else if (c == "heard") heard(a);
+  else if (c == "say" || c == "words") fromLaptop(a, c == "say");
+  else if (c == "tell") { const size_t p = arg.find(' '); talk::tell(strtoul(a, nullptr, 10), p == std::string::npos ? "" : arg.substr(p + 1)); ok(true); }
+  else if (c == "end") { talk::end(strtoul(a, nullptr, 10)); ok(true); }
+  else if (c == "voice") ok(talk::voice(arg), "No such voice");
   else ok(false, "Quester cannot do that yet");
 }
 void overAir(int s, const std::string& key) {

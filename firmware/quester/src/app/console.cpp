@@ -13,6 +13,7 @@
 #include "../hal/compass.h"
 #include "../hal/gps.h"
 #include "../hal/storage.h"
+#include "../notter/face.h"
 #include "../notter/link.h"
 #include "../notter/mic.h"
 #include "../notter/notes.h"
@@ -244,6 +245,7 @@ static void run(char* l) {
       Serial.println();
     }
   }
+  else if (!strcmp(c, "pace")) { uint32_t n, ms, all, sent; notter::face::pace(n, ms); ui::refresh(all, sent); Serial.printf("pace pictures=%lu at=%lu compute=%lu refresh=%lu send=%lu theme=%d\n", (unsigned long)n, millis(), (unsigned long)ms, (unsigned long)all, (unsigned long)sent, settings.theme); }
   else if (!strcmp(c, "stacks")) {  // least stack each task ever had left, and what sound and Wi-Fi can still get
     const UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
     std::vector<TaskStatus_t> v(n);

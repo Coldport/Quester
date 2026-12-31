@@ -3,14 +3,25 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
+#include "orb.h"
+#include "voices.h"
 namespace notter::face {
 static void confirm(const std::vector<std::string>& names);  // asks before deleting recordings
 static void fill();                                          // draws the recordings again
 static void choose(const std::string& id);     // opens the states of a task
 namespace {
 constexpr uint32_t kInk = 0xF4EFE6, kSoft = 0xA39C90, kRed = 0xE5484D, kPanel = 0x26231F, kGreen = 0x6FBF73, kBlue = 0x6CA8E8, kAmber = 0xE9A23B;
-lv_obj_t *ring, *top, *big, *btn, *icon, *line, *tiles, *items, *sheet, *dot[3], *kept, *scr;
-lv_obj_t* tile_[3];  // by Page
+lv_obj_t *ring, *top, *big, *btn, *icon, *line, *tiles, *items, *sheet, *dot[4], *kept, *scr;
+lv_obj_t* tile_[4];  // by Page
+lv_obj_t *orb_ = nullptr, *tline, *twords, *tvoice;  // the assistant
+Style style;
+Talk now_;
+lv_image_dsc_t image_;
+constexpr int kDots = 72;
+lv_obj_t* rim[kDots];                                // short strokes round the edge of the glass
+uint8_t rimLit[kDots];
+uint32_t drawn = 0;
 std::vector<Note> have;
 std::string sounding;
 Events ev;
@@ -38,7 +49,7 @@ struct Look { char state; const char* name; uint32_t color; };
 constexpr Look kLooks[] = {{'t', "To do", kInk}, {'p', "In progress", kBlue}, {'b', "Blocked", kAmber}, {'d', "Done", kGreen}};
 const Look& look(char c) { for (auto& l : kLooks) if (l.state == c) return l; return kLooks[0]; }
 lv_obj_t* box(lv_obj_t* p) { auto* o = lv_obj_create(p); lv_obj_remove_style_all(o); lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE); return o; }
-void dots() { constexpr Page order[] = {Tasks, Recorder, Recordings}; for (int i = 0; i < 3; i++) lv_obj_set_style_bg_color(dot[i], C(order[i] == page() ? kInk : 0x4A453E), 0); }
+void dots() { constexpr Page order[] = {Tasks, Assistant, Recorder, Recordings}; for (int i = 0; i < 4; i++) lv_obj_set_style_bg_color(dot[i], C(order[i] == page() ? kInk : 0x4A453E), 0); }
 void close() { if (sheet) lv_obj_delete_async(sheet); sheet = nullptr; picked.clear(); doomed.clear(); }
 void openSheet() {
   sheet = box(scr);
@@ -167,8 +178,10 @@ void tasks(const std::vector<Task>& v, int more) {
   if (!picked.empty()) { const std::string id = picked; choose(id); }  // drawn again, or closed when the task is gone
 }
 void page(Page p, bool slide) { if (p != Tasks) close(); lv_tileview_set_tile(tiles, tile_[p], slide ? LV_ANIM_ON : LV_ANIM_OFF); dots(); }
-Page page() { auto* t = lv_tileview_get_tile_active(tiles); return t == tile_[Tasks] ? Tasks : t == tile_[Recordings] ? Recordings : Recorder; }
-void gone() { sheet = nullptr; picked.clear(); doomed.clear(); marked.clear(); selecting = false; }
+Page page() { auto* t = lv_tileview_get_tile_active(tiles); return t == tile_[Tasks] ? Tasks : t == tile_[Recordings] ? Recordings : t == tile_[Assistant] ? Assistant : Recorder; }
+void gone() { sheet = nullptr; picked.clear(); doomed.clear(); marked.clear(); selecting = false;
+  if (orb_) { lv_image_set_src(orb_, nullptr); orb_ = nullptr; orb::end(); }
+}
 static void rowText(lv_obj_t* r, size_t i, const char* playingText) {  // children: title, detail
   auto* d = lv_obj_get_child(r, 1);
   put(d, playingText ? playingText : have[i].detail.c_str());
@@ -274,7 +287,104 @@ static lv_obj_t* list(lv_obj_t* tile) {
   lv_obj_set_style_pad_bottom(o, H * 26 / 100, 0);
   return o;
 }
-lv_obj_t* build(const Events& e) {
+static void voices() {
+  close();
+  openSheet();
+  lv_obj_set_style_bg_color(sheet, C(style.back), 0);
+  auto* l = list(sheet);
+  for (int i = 0; i < kVoiceCount; i++) {
+    auto* b = lv_button_create(l);
+    lv_obj_set_size(b, W * 70 / 100, H * 13 / 100);
+    lv_obj_set_style_radius(b, 14, 0); lv_obj_set_style_shadow_width(b, 0, 0); lv_obj_set_style_bg_color(b, C(style.panel), 0);
+    if (i == now_.voice) { lv_obj_set_style_border_width(b, 2, 0); lv_obj_set_style_border_color(b, C(style.accent), 0); }
+    auto* n = text(b, style.m, style.text, LV_SIZE_CONTENT); lv_label_set_text(n, kVoices[i].name); lv_obj_align(n, LV_ALIGN_LEFT_MID, 0, 0);
+    auto* k = text(b, style.s, style.muted, LV_SIZE_CONTENT); lv_label_set_text(k, kVoices[i].kind); lv_obj_align(k, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_event_cb(b, [](lv_event_t* e) { const int i = (int)(intptr_t)lv_event_get_user_data(e); close(); if (ev.voice) ev.voice(i); }, LV_EVENT_CLICKED, (void*)(intptr_t)i);
+  }
+}
+static void buildTalk(lv_obj_t* tile) {
+  constexpr int kSide = W * 44 / 100 & ~1, kTop = H * 9 / 100, kTall = W * 11 / 100;
+  lv_obj_set_style_bg_color(tile, C(style.back), 0); lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+  const bool square = style.theme == 2 || style.theme == 5 || style.theme == 6;  // street racer, blueprint and terminal
+  for (int i = 0; i < kDots; i++) {
+    const float x = i * 6.2831853f / kDots;
+    rim[i] = box(tile); rimLit[i] = 0;
+    lv_obj_remove_flag(rim[i], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(rim[i], 6, 6); lv_obj_set_style_radius(rim[i], square ? 0 : LV_RADIUS_CIRCLE, 0);
+    lv_obj_align(rim[i], LV_ALIGN_CENTER, (int)lroundf(cosf(x) * (W / 2 - 8)), (int)lroundf(sinf(x) * (W / 2 - 8)));
+  }
+  orb_ = lv_image_create(tile);  // first, so that text lies over its empty corners
+  if (orb::begin(kSide, style.theme, style.back)) {
+    image_ = {};
+    image_.header.magic = LV_IMAGE_HEADER_MAGIC; image_.header.cf = LV_COLOR_FORMAT_RGB565;
+    image_.header.w = kSide; image_.header.h = kSide; image_.header.stride = kSide * 2;
+    image_.data_size = kSide * kSide * 2; image_.data = (const uint8_t*)orb::pixels();
+    lv_image_set_src(orb_, &image_);
+  }
+  lv_obj_set_size(orb_, kSide, kSide);
+  lv_obj_align(orb_, LV_ALIGN_BOTTOM_MID, 0, -H * 29 / 200);
+  lv_obj_add_flag(orb_, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(orb_, [](lv_event_t*) { if (ev.talk) ev.talk(); }, LV_EVENT_CLICKED, nullptr);
+  auto* v = lv_button_create(tile);
+  lv_obj_set_size(v, W * 38 / 100, kTall);
+  lv_obj_align(v, LV_ALIGN_TOP_MID, 0, kTop);
+  lv_obj_set_style_radius(v, 14, 0); lv_obj_set_style_shadow_width(v, 0, 0); lv_obj_set_style_bg_color(v, C(style.panel), 0);
+  tvoice = text(v, style.s, style.text, W * 34 / 100); lv_obj_center(tvoice);
+  lv_obj_add_event_cb(v, [](lv_event_t*) { voices(); }, LV_EVENT_CLICKED, nullptr);
+  for (int side = -1; side <= 1; side += 2) {  // quieter and louder, beside the voice
+    auto* q = lv_button_create(tile);
+    lv_obj_set_size(q, kTall, kTall);
+    lv_obj_align(q, LV_ALIGN_TOP_MID, side * (W * 21 / 100 + kTall / 2), kTop);
+    lv_obj_set_ext_click_area(q, W * 2 / 100);
+    lv_obj_set_style_radius(q, LV_RADIUS_CIRCLE, 0); lv_obj_set_style_bg_color(q, C(style.panel), 0); lv_obj_set_style_shadow_width(q, 0, 0);
+    for (int k = 0; k < (side > 0 ? 2 : 1); k++) {
+      auto* s = box(q);
+      lv_obj_remove_flag(s, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_size(s, k ? 4 : kTall * 38 / 100, k ? kTall * 38 / 100 : 4); lv_obj_set_style_radius(s, 2, 0);
+      lv_obj_set_style_bg_color(s, C(style.text), 0); lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0); lv_obj_center(s);
+    }
+    lv_obj_add_event_cb(q, [](lv_event_t* e) { if (ev.volume) ev.volume((int)(intptr_t)lv_event_get_user_data(e)); }, LV_EVENT_CLICKED, (void*)(intptr_t)(side * 10));
+  }
+  twords = text(tile, style.s, style.muted, W * 78 / 100);
+  lv_obj_set_height(twords, lv_font_get_line_height(style.s) * 4);
+  lv_obj_align(twords, LV_ALIGN_TOP_MID, 0, kTop + kTall + H * 2 / 100);
+  tline = text(tile, style.m, style.muted, W * 56 / 100);
+  lv_obj_align(tline, LV_ALIGN_BOTTOM_MID, 0, -H * 17 / 200);
+}
+void talk(const Talk& t) {
+  now_ = t;
+  put(tvoice, kVoices[t.voice >= 0 && t.voice < kVoiceCount ? t.voice : 0].name); put(tline, t.status.c_str()); put(twords, t.words.c_str());
+  lv_obj_set_style_text_color(tline, C(t.problem ? style.alert : t.listening ? style.accent : style.muted), 0);
+}
+static uint32_t pictures = 0, took = 0;
+void pace(uint32_t& n, uint32_t& ms) { n = pictures; ms = took; }
+void animate(uint32_t ms) {
+  if (!orb_ || !orb::pixels() || sheet) return;
+  const auto mood = now_.listening ? orb::Listen : now_.busy ? orb::Think : now_.speaking ? orb::Speak : now_.problem ? orb::Trouble : orb::Rest;
+  const uint32_t before = lv_tick_get();
+  orb::step((ms - drawn) / 1000.f, mood, now_.level / 100.f);
+  drawn = ms; pictures++; took = lv_tick_elaps(before);
+  lv_obj_invalidate(orb_);
+  static uint32_t tone = 0;
+  static int first = 0;
+  const uint32_t c = orb::color(), rough = c & 0xF0F0F0;
+  const float tail = 9 + 9 * (now_.busy ? 1.f : now_.level / 100.f), t = orb::turn();
+  int changed = 0;
+  first = (first + 1) % kDots;
+  for (int j = 0; j < kDots && changed < 14; j++) {  // only what changes is drawn again, and not too much at once
+    const int i = (first * 5 + j) % kDots;
+    float v = 0;
+    for (int k = 0; k < 2; k++) { const float head = (k ? -t * 21 + 90 : t * 30 + 270) / 360 * kDots; float d = fmodf(k ? i - head : head - i, kDots); if (d < 0) d += kDots; v = std::max(v, 1 - d / tail); }
+    const int l = v > 0 ? 1 + (int)(v * 3.99f) : 0;
+    if (l == rimLit[i] && (rough == tone || !l)) continue;
+    rimLit[i] = l; changed++;
+    lv_obj_set_style_bg_color(rim[i], C(c), 0);
+    lv_obj_set_style_bg_opa(rim[i], l ? 25 + l * 46 : 0, 0);
+  }
+  if (changed < 14) tone = rough;
+}
+lv_obj_t* build(const Events& e, const Style& st) {
+  style = st; now_ = {}; if (!style.s) style.s = &font_s; if (!style.m) style.m = &font_m;
   ev = e; have.clear(); shown.clear(); sounding.clear(); gone();
   scr = lv_obj_create(nullptr);
   lv_obj_set_style_bg_color(scr, C(0), 0);
@@ -285,11 +395,13 @@ lv_obj_t* build(const Events& e) {
   lv_obj_set_style_bg_opa(tiles, LV_OPA_TRANSP, 0);
   lv_obj_set_scrollbar_mode(tiles, LV_SCROLLBAR_MODE_OFF);
   tile_[Tasks] = lv_tileview_add_tile(tiles, 0, 0, LV_DIR_RIGHT);
-  tile_[Recorder] = lv_tileview_add_tile(tiles, 1, 0, LV_DIR_HOR);
-  tile_[Recordings] = lv_tileview_add_tile(tiles, 2, 0, LV_DIR_LEFT);
+  tile_[Recorder] = lv_tileview_add_tile(tiles, 2, 0, LV_DIR_HOR);
+  tile_[Assistant] = lv_tileview_add_tile(tiles, 1, 0, LV_DIR_HOR);
+  tile_[Recordings] = lv_tileview_add_tile(tiles, 3, 0, LV_DIR_LEFT);
   for (auto* t : tile_) lv_obj_remove_flag(t, LV_OBJ_FLAG_SCROLLABLE);
   items = list(tile_[Tasks]);
   kept = list(tile_[Recordings]);
+  buildTalk(tile_[Assistant]);
   kill = lv_button_create(tile_[Recordings]);
   lv_obj_set_size(kill, W * 46 / 100, 60);
   lv_obj_align(kill, LV_ALIGN_BOTTOM_MID, 0, -40);
@@ -303,12 +415,12 @@ lv_obj_t* build(const Events& e) {
   lv_obj_set_style_bg_color(under, C(0), 0);
   lv_obj_set_style_bg_opa(under, LV_OPA_COVER, 0);
   lv_obj_align(under, LV_ALIGN_BOTTOM_MID, 0, -6);
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 4; i++) {
     dot[i] = box(scr);
     lv_obj_set_size(dot[i], 8, 8);
     lv_obj_set_style_radius(dot[i], LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(dot[i], LV_OPA_COVER, 0);
-    lv_obj_align(dot[i], LV_ALIGN_BOTTOM_MID, i * 18 - 18, -16);
+    lv_obj_align(dot[i], LV_ALIGN_BOTTOM_MID, i * 18 - 27, -16);
   }
   lv_obj_add_event_cb(tiles, [](lv_event_t*) { dots(); }, LV_EVENT_VALUE_CHANGED, nullptr);
   constexpr int kButton = W * 38 / 100, kNarrow = W * 55 / 100;  // text near the top and bottom of a circle has less room

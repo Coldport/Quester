@@ -10,6 +10,7 @@
 #include "../core/wav.h"
 #include "../hal/i2s.h"
 #include "../hal/storage.h"
+#include "ear.h"
 #include "notes.h"
 namespace notter::mic {
 namespace {
@@ -23,6 +24,10 @@ uint64_t limit = 0;
 StreamBufferHandle_t ring = nullptr;
 StaticStreamBuffer_t ringCtl;
 uint8_t *store = nullptr, *chunk = nullptr;
+int16_t* mem = nullptr;  // set while listening for the assistant
+size_t memMost = 0;
+std::atomic<size_t> memHave{0};
+std::atomic<bool> hearing{false}, voiced{false}, over{false};
 
 void capture() {
   constexpr size_t kN = 256;
@@ -32,6 +37,7 @@ void capture() {
   if (!codec::micOn()) { why = "The microphone did not answer"; quit = true; }
   for (int i = 0; i < 12 && !quit; i++) i2s.read(mono, sizeof mono);  // settling noise
   const uint32_t t0 = millis();
+  Ear ear;
   while (!quit) {
     const size_t n = i2s.read(mono, sizeof mono) / 2;
     if (!n) { why = "The microphone stopped"; break; }
@@ -39,6 +45,14 @@ void capture() {
     for (size_t i = 0; i < n; i++) { const int a = abs((int)mono[i]); m = std::max(m, a); if (a > 32000) clipped++; }
     lvl = codec::loudness(m);
     if (m > peak) peak = m;
+    if (mem) {
+      const size_t k = std::min(n, memMost - memHave);
+      memcpy(mem + memHave, mono, k * 2); memHave += k;
+      const bool done = ear.done(mono, n);
+      voiced = ear.spoke;
+      if (done || memHave >= memMost) { over = true; break; }
+      continue;
+    }
     // Whole blocks or nothing, so samples never get out of step.
     if (xStreamBufferSpacesAvailable(ring) >= n * 2) xStreamBufferSend(ring, mono, n * 2, 0); else dropped += n;
     samples += n;
@@ -53,6 +67,7 @@ void micTask(void*) {
   lvl = 0;
   sound::drop(sound::User::Mic);
   micDone = true;
+  hearing = false;
   vTaskDelete(nullptr);
 }
 void save() {
@@ -92,7 +107,8 @@ void cut() { quit = true; for (int i = 0; i < 300 && !micDone; i++) delay(10); }
 
 bool start(const std::string& p, const std::string& f, uint64_t max) {
   if (on) { why = "Still saving the last note"; return false; }
-  why = "";
+  stopListening();
+  why = ""; mem = nullptr;
   if (!store) store = (uint8_t*)heap_caps_malloc(kRing + 1, MALLOC_CAP_SPIRAM);
   if (!chunk) chunk = (uint8_t*)heap_caps_malloc(kChunk, MALLOC_CAP_SPIRAM);  // storage::writeAll() has the internal buffer the card needs
   if (!store || !chunk) { why = "Out of memory"; return false; }
@@ -107,6 +123,19 @@ bool start(const std::string& p, const std::string& f, uint64_t max) {
   return true;
 }
 void stop() { quit = true; for (int i = 0; i < 1500 && on; i++) delay(10); }
+bool listen(int16_t* to, size_t n) {
+  if (on || hearing) return false;
+  if (!sound::take(sound::User::Mic, cut)) { why = sound::user() == sound::User::Signal ? "The SOS signal is on" : "Sound hardware is busy"; return false; }
+  why = ""; mem = to; memMost = n; memHave = 0; voiced = over = quit = micDone = false; hearing = true;
+  if (xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 10, nullptr, 0) == pdPASS) return true;
+  why = "Out of memory"; sound::drop(sound::User::Mic); micDone = true; hearing = false;
+  return false;
+}
+void stopListening() { if (!hearing) return; quit = true; for (int i = 0; i < 300 && hearing; i++) delay(5); }
+bool listening() { return hearing; }
+bool ended() { return over; }
+bool spoke() { return voiced; }
+size_t heard() { return memHave; }
 bool recording() { return on && !micDone; }
 bool saving() { return on; }
 uint32_t seconds() { return samples / wav::kRate; }
